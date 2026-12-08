@@ -53,7 +53,7 @@ MCP server for the [Remnawave](https://github.com/remnawave) **3.x** panel. It g
 
 The contract version should match your panel version at least in the first two numbers. The server adapts to the installed contract (routes, parameters and the tool list come from it) and checks the panel version on connect: if it differs, you get a warning in the chat telling you which build to use (extension file or contract version).
 
-## How it fits together
+## How it works
 
 ```mermaid
 flowchart LR
