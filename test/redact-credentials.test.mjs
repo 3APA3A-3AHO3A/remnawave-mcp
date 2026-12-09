@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Privacy } from '../dist/redact.js';
+
+// Neutral fake credentials: every value below must disappear from the output.
+const S = {
+    login: 'PROXY_LOGIN_aaa',
+    pass: 'PROXY_PASS_bbb',
+    login2: 'PROXY_LOGIN_ccc',
+    pass2: 'PROXY_PASS_ddd',
+    uuid: '00000000-1111-4222-8333-444444444444',
+    wgKey: 'WG_PRIVATE_eee',
+    psk: 'WG_PSK_fff',
+    authStr: 'HY_AUTH_ggg',
+    basic: 'Basic UFJPWFlfQkFTSUM=',
+    pem: '-----BEGIN PRIVATE KEY-----',
+    pemBody: 'PEM_BODY_hhh',
+};
+const leaks = (out) => Object.values(S).filter((v) => out.includes(v));
+const modes = ['strict', 'basic'];
+
+const xrayProfile = () => ({
+    uuid: 'profile-1',
+    name: 'Default profile',
+    config: {
+        outbounds: [
+            { tag: 'proxy-us', protocol: 'socks', settings: { servers: [{ address: 'proxy.example.com', port: 1080, users: [{ user: S.login, pass: S.pass }] }] } },
+            { tag: 'proxy-eu', protocol: 'http', settings: { address: 'proxy.example.net', port: 3128, user: S.login2, pass: S.pass2 } },
+            { tag: 'wg', protocol: 'wireguard', settings: { secretKey: S.wgKey, peers: [{ publicKey: 'PUBLIC_OK', preSharedKey: S.psk }] } },
+            {
+                tag: 'direct-hdr',
+                protocol: 'freedom',
+                streamSettings: { tcpSettings: { header: { type: 'http', request: { headers: { 'Proxy-Authorization': [S.basic], Host: ['example.com'] } } } } },
+            },
+        ],
+        inbounds: [{ tag: 'in', streamSettings: { tlsSettings: { certificates: [{ certificate: ['-----BEGIN CERTIFICATE-----', 'CERT_OK'], key: [S.pem, S.pemBody] }] } } }],
+    },
+});
+
+test('xray outbounds: socks/http login and password, WireGuard keys, auth headers and PEM keys are hidden', () => {
+    for (const mode of modes) {
+        const out = JSON.stringify(new Privacy(mode).apply(xrayProfile()));
+        assert.deepEqual(leaks(out), [], mode);
+        assert.ok(out.includes('"tag":"proxy-us"') && out.includes('proxy.example.com') && out.includes('"port":1080'));
+        assert.ok(out.includes('PUBLIC_OK') && out.includes('CERT_OK') && out.includes('"Host":["example.com"]'));
+        assert.ok(out.includes('"uuid":"profile-1"'), 'panel uuids stay usable');
+    }
+});
+
+test('mihomo / sing-box proxies: username, password, uuid and keys are hidden, routing stays readable', () => {
+    const data = {
+        templateJson: {
+            proxies: [
+                { name: 'proxy-us', type: 'socks5', server: 'proxy.example.com', port: 1080, username: S.login, password: S.pass },
+                { name: 'v', type: 'vless', server: 'node.example.com', port: 443, uuid: S.uuid, 'public-key': 'PUBLIC_OK' },
+                { name: 'w', type: 'wireguard', server: 'node.example.com', 'private-key': S.wgKey, 'pre-shared-key': S.psk },
+                { name: 'h', type: 'hysteria', server: 'node.example.com', 'auth-str': S.authStr },
+            ],
+            outbounds: [{ type: 'socks', tag: 'proxy-eu', server: 'proxy.example.net', server_port: 1080, username: S.login2, password: S.pass2 }],
+            rules: ['DOMAIN-SUFFIX,example.org,proxy-us'],
+        },
+    };
+    for (const mode of modes) {
+        const out = JSON.stringify(new Privacy(mode).apply(data));
+        assert.deepEqual(leaks(out), [], mode);
+        assert.ok(out.includes('PUBLIC_OK') && out.includes('DOMAIN-SUFFIX,example.org,proxy-us') && out.includes('"server_port":1080'));
+    }
+});
+
+test('configs kept as text: JSON string, YAML and base64 encodedTemplateYaml are masked inside', () => {
+    const yaml = [
+        'proxies:',
+        `  - {name: proxy-us, type: socks5, server: proxy.example.com, port: 1080, username: ${S.login}, password: "${S.pass}"}`,
+        '  - name: v',
+        '    type: vless',
+        `    uuid: ${S.uuid}`,
+        '    auth: noauth',
+        'rules:',
+        '  - MATCH,proxy-us',
+    ].join('\n');
+    const data = {
+        snippet: JSON.stringify([{ protocol: 'socks', settings: { servers: [{ users: [{ user: S.login2, pass: S.pass2 }] }] } }]),
+        templateYaml: yaml,
+        encodedTemplateYaml: Buffer.from(yaml).toString('base64'),
+    };
+    for (const mode of modes) {
+        const res = new Privacy(mode).apply(data);
+        const decoded = Buffer.from(res.encodedTemplateYaml, 'base64').toString('utf8');
+        const out = JSON.stringify(res) + decoded;
+        assert.deepEqual(leaks(out), [], mode);
+        assert.ok(decoded.includes('server: proxy.example.com') && decoded.includes('auth: noauth') && decoded.includes('MATCH,proxy-us'));
+        assert.ok(decoded.includes('password: "[hidden]"'));
+        assert.ok(JSON.parse(res.snippet)[0].protocol === 'socks');
+    }
+});
+
+test('panel objects are not mistaken for proxy accounts', () => {
+    const p = new Privacy('basic');
+    const host = { uuid: 'host-1', address: 'node.example.com', port: 443, remark: 'Node 1', inbound: { configProfileInboundUuid: 'in-1' } };
+    assert.deepEqual(p.apply(host), host);
+    const inbound = { uuid: 'in-1', tag: 'VLESS', type: 'vless', port: 443 };
+    assert.deepEqual(p.apply(inbound), inbound);
+    // error texts stay readable unless they quote a config
+    assert.equal(p.text('username: must be at least 3 characters'), 'username: must be at least 3 characters');
+    assert.ok(!p.text(`Bad config: {"user": "${S.login}", "pass": "${S.pass}"}`).includes(S.pass));
+});
