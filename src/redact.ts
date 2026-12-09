@@ -13,6 +13,11 @@ import { createHmac, randomBytes } from 'node:crypto';
  * Also inside Xray configs (profiles, snippets, templates): the shortId of a Reality outbound, the user id of
  * VLESS/VMess outbounds (settings.id, vnext[].users[].id) and the Hysteria auth string — with these and a public
  * key anyone can connect through the cascade.
+ * Proxy accounts in any config (Xray socks/http/shadowsocks/trojan/wireguard outbounds, mihomo proxies, sing-box
+ * outbounds): login and password (user/pass, username/password, auth-str), proxy UUID, WireGuard private and
+ * pre-shared keys, Authorization / Proxy-Authorization headers, PEM private keys (TLS certificates).
+ * Configs kept as text — a JSON string, YAML of a mihomo template (also base64 encodedTemplateYaml) — are masked
+ * the same way.
  * Host mappers (3.4.7+): a `set` operation can write a client credential into the generated config
  * ({ op: 'set', to: '$link.password' | 'uuid' | '…users.0.id' | '…hysteriaSettings.auth', value }) — its value is hidden.
  *
@@ -28,7 +33,17 @@ import { createHmac, randomBytes } from 'node:crypto';
 export type PrivacyMode = 'strict' | 'basic' | 'off';
 
 const MASK = '[hidden]';
-const SECRET_KEY_RE = /(private_?key|secret|passw(or)?d|api_?key|token$|^vlessUuid$|^shortId$)/i;
+const SECRET_KEY_RE =
+    /(private[-_]?key|secret|passw(or)?d|api_?key|token$|^vlessUuid$|^shortId$|^short[-_]id$|^pass$|^psk$|pre[-_]?shared[-_]?key|^auth[-_]?str(ing)?$|authorization$)/i;
+/** login of a proxy account: Xray socks/http users[].user, flat settings.user, "login" */
+const LOGIN_KEYS = new Set(['user', 'login']);
+/** in a proxy object (has "server" — mihomo / sing-box) or next to a password these are credentials, not the panel's user */
+const ACCOUNT_LOGIN_KEYS = new Set(['user', 'username', 'login', 'uuid', 'id']);
+const ACCOUNT_SECRET_KEYS = ['password', 'pass', 'passwd', 'auth-str', 'auth_str', 'psk'];
+const PEM_PRIVATE_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+/** "key: value" / "\"key\": value" in config text (YAML, JSON, flow mappings like "{name: x, password: y}") */
+const TEXT_SECRET_RE =
+    /(^|[\s{,])(["']?)(passw(?:or)?d|pass|username|user|login|uuid|private[-_]?key|secret[-_]?key|pre[-_]?shared[-_]?key|psk|auth[-_]?str|auth|token|secret|short[-_]?id|(?:proxy-)?authorization)\2(\s*:\s*)(?![{\[])("[^"\n]*"|'[^'\n]*'|[^,}\]\n#]*[^,}\]\n#\s])/gim;
 /** Hysteria "auth" is a credential; SOCKS inbounds use the same key for the mode name (noauth / password) */
 const AUTH_MODES = new Set(['noauth', 'password']);
 /** an object with one of these keys is a proxy account (outbound settings, vnext user) — its "id" is a credential */
@@ -68,6 +83,18 @@ const PII_FIELDS: Record<string, string> = {
  *  (user objects, subscription responses `{ user: {...}, subscriptionUrl }`, anything else) */
 const SUBSCRIPTION_KEYS = new Set(['shortUuid', 'subscriptionUrl']);
 const USER_ONLY_PSEUDO: Record<string, string> = { description: 'note' };
+
+/** Mask "key: value" credentials in config text (YAML / JSON / flow mappings). */
+export function maskConfigText(text: string): string {
+    return text.replace(TEXT_SECRET_RE, (m, pre: string, q: string, key: string, sep: string, val: string) => {
+        const bare = val.replace(/^["']|["']$/g, '');
+        if (bare === '' || bare === MASK || (/^auth$/i.test(key) && AUTH_MODES.has(bare))) return m;
+        const quote = val.startsWith('"') ? '"' : val.startsWith("'") ? "'" : '';
+        return `${pre}${q}${key}${q}${sep}${quote}${MASK}${quote}`;
+    });
+}
+
+const looksLikeConfigText = (s: string) => s.length > 8 && (s.includes('\n') || /^\s*[[{]/.test(s) || /\{[^}]*:/.test(s));
 
 export class Privacy {
     private salt: Buffer;
@@ -147,24 +174,62 @@ export class Privacy {
             if (inUser && key in USER_ONLY_PSEUDO && typeof value === 'string')
                 return this.pseudo(USER_ONLY_PSEUDO[key], value);
         }
-        if (typeof value === 'string')
-            return value.replace(LINK_RE, (_m, p: string) => `${p}://${MASK}`).replace(URL_CRED_RE, `$1${MASK}@`);
-        if (Array.isArray(value)) return value.map((v) => this.apply(v, '', inUser));
+        if (key && SECRET_KEY_RE.test(key) && Array.isArray(value) && value.length && value.every((v) => typeof v === 'string' || typeof v === 'number'))
+            return value.map((v) => (v === '' ? v : MASK)); // e.g. headers: { Authorization: ['Basic …'] }
+        if (key && LOGIN_KEYS.has(key) && typeof value === 'string') return value === '' ? value : MASK;
+        if (typeof value === 'string') return this.applyText(value, key, inUser);
+        if (Array.isArray(value)) {
+            // a PEM private key split into lines (Xray tlsSettings.certificates[].key)
+            if (value.some((v) => typeof v === 'string' && PEM_PRIVATE_RE.test(v))) return MASK;
+            return value.map((v) => this.apply(v, '', inUser));
+        }
         if (typeof value === 'object') {
             const obj = value as Record<string, unknown>;
             // user object: has a subscription short UUID or traffic/expiry fields of a user
             const isUser = inUser || ('shortUuid' in obj && ['expireAt', 'expiresAt', 'status', 'userStatus'].some((k) => k in obj));
             const isAccount = typeof obj.id === 'string' && ACCOUNT_MARKERS.some((m) => m in obj);
+            // proxy account: a mihomo / sing-box proxy (has "server") or any object holding a password next to a login —
+            // its login, UUID and id are credentials too (not the panel user, which is pseudonymized instead)
+            const isProxy =
+                (typeof obj.server === 'string' && ('type' in obj || 'protocol' in obj)) ||
+                ACCOUNT_SECRET_KEYS.some((k) => typeof obj[k] === 'string' && obj[k] !== '');
             // host mapper operation that writes a credential, e.g. { op: 'set', to: '$link.password', value: '<uuid>' }
             const isSecretSet = typeof obj.op === 'string' && typeof obj.to === 'string' && 'value' in obj && MAPPER_SECRET_TO_RE.test(obj.to);
             const out: Record<string, unknown> = {};
             for (const [k, v] of Object.entries(obj))
-                out[k] = (isAccount && k === 'id') || (isSecretSet && k === 'value' && v !== '' && v !== null) ? MASK : this.apply(v, k, isUser);
+                out[k] =
+                    (isAccount && k === 'id') ||
+                    (isProxy && ACCOUNT_LOGIN_KEYS.has(k) && typeof v === 'string' && v !== '') ||
+                    (isSecretSet && k === 'value' && v !== '' && v !== null)
+                        ? MASK
+                        : this.apply(v, k, isUser);
             // HWID device of a computer: deviceModel carries the computer name, e.g. "DESKTOP-QQNA3B4_x86_64"
             if (strict && typeof obj.deviceModel === 'string' && 'hwid' in obj) out.deviceModel = this.pcName(obj.deviceModel, obj.platform);
             return out;
         }
         return value;
+    }
+
+    /** A string value: connection links and URL credentials; a config kept as text (JSON, YAML, base64 YAML) is masked inside. */
+    private applyText(value: string, key: string, inUser: boolean): string {
+        if (PEM_PRIVATE_RE.test(value)) return MASK;
+        if (/^encoded/i.test(key) && value.length > 8 && /^[A-Za-z0-9+/=\s]+$/.test(value)) {
+            const decoded = Buffer.from(value, 'base64').toString('utf8');
+            // only text that round-trips is a real base64 config; anything else is left to the plain string rules
+            if (!decoded.includes('\uFFFD') && Buffer.from(decoded, 'utf8').toString('base64').replace(/=+$/, '') === value.replace(/\s|=+$/g, ''))
+                return Buffer.from(this.applyText(decoded, '', inUser), 'utf8').toString('base64');
+        }
+        if (/^\s*[[{]/.test(value)) {
+            try {
+                const parsed: unknown = JSON.parse(value);
+                if (parsed && typeof parsed === 'object') return JSON.stringify(this.apply(parsed, '', inUser));
+            } catch {
+                /* not JSON — fall through to the text rules */
+            }
+        }
+        let out = value.replace(LINK_RE, (_m, p: string) => `${p}://${MASK}`).replace(URL_CRED_RE, `$1${MASK}@`);
+        if (looksLikeConfigText(out)) out = maskConfigText(out);
+        return out;
     }
 
     /**
@@ -174,6 +239,8 @@ export class Privacy {
     text(value: string): string {
         if (this.mode === 'off') return value;
         let out = value.replace(LINK_RE, (_m, p: string) => `${p}://${MASK}`).replace(URL_CRED_RE, `$1${MASK}@`);
+        // an error may quote a config the panel rejected
+        if (looksLikeConfigText(out)) out = maskConfigText(out);
         if (this.mode !== 'strict') return out;
         out = out.replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, (m) => String(this.pseudo('ip', m)));
         out = out.replace(IPV6_TEXT_RE, (m) => (m.includes('::') || /[a-f]/i.test(m) ? String(this.pseudo('ip', m)) : m));
