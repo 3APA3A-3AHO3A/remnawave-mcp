@@ -9,7 +9,7 @@ import type { Config } from './config.js';
 import { RemnawaveClient } from './client.js';
 import type { ApiTool } from './registry.js';
 import type { ExtraTool } from './extras.js';
-import { Privacy } from './redact.js';
+import { Privacy, unknownPseudonyms } from './redact.js';
 import { render } from './format.js';
 import { Cooldown, capPageSize } from './limits.js';
 import { buildPrompts } from './prompts.js';
@@ -98,7 +98,15 @@ export function instructions(cfg: Config, contractVersion: string, panels: strin
         'To find a user by Telegram ID / email / username use find_user. ' +
         'Nodes, hosts and squads are addressed by uuid — get them via panel_overview / get_nodes / get_hosts first. ' +
         'GeoCheck and connection lists run on the node and cost traffic: use them only when needed. ' +
-        (cfg.privacy === 'off' ? '' : 'Credentials (private keys, passwords, user UUIDs, connection links) are masked as [hidden] on purpose. ') +
+        'Answers are never cut silently: a long answer starts with a {"_page":{"truncated":true,…,"next_char_offset":N}} line — ' +
+        'call the same tool again with char_offset=N for the rest, or pass "field" (e.g. "response.templateYaml") to get one value whole. ' +
+        'Base64 fields like encodedTemplateYaml are shown decoded (templateYaml); encode back to base64 when writing. ' +
+        (cfg.privacy === 'off'
+            ? ''
+            : 'Only credentials (private keys, passwords, short IDs, user UUIDs, subscription links, connection links) are masked as [hidden] on purpose; ' +
+              'everything else, including IPs and domains, is the real value' +
+              (cfg.privacy === 'strict' ? ' unless it is client personal data (below). ' : '. ') +
+              'Never write [hidden] back into a config. ') +
         (cfg.privacy === 'strict'
             ? 'Client personal data (username, email, Telegram ID, IPs, HWID, notes) is replaced with pseudonyms like user~3fa2c1 / ip~91b0d4. ' +
               'Pseudonyms are stable, so equal pseudonyms mean equal values; you can pass a pseudonym back as a tool argument and it will be resolved locally. ' +
@@ -114,6 +122,53 @@ interface Panel {
 }
 
 const LIST_PANELS = 'list_panels';
+
+/** Output arguments every tool takes: they shape the answer and never reach the panel. */
+const OUTPUT_ARGS = ['field', 'char_offset', 'max_chars'];
+const OUTPUT_PROPS = {
+    field: {
+        type: 'string',
+        description:
+            'Return only this value of the response, e.g. "response.templateYaml", "response.config.routing.rules" or "response.rules[3]". ' +
+            'A text value comes back as plain text. Use it to read one config or template whole.',
+    },
+    char_offset: {
+        type: 'integer',
+        minimum: 0,
+        description: 'Continue a long answer: pass next_char_offset from the {"_page":…} line of the previous call (same other arguments).',
+    },
+    max_chars: { type: 'integer', minimum: 1, description: 'Smaller page size in characters for this call (cannot exceed the server limit).' },
+};
+
+/** Take the output arguments out of the tool arguments. */
+function outputArgs(args: Record<string, unknown>) {
+    const rest: Record<string, unknown> = {};
+    const out: { field?: string; offset?: number; limit?: number } = {};
+    for (const [k, v] of Object.entries(args)) {
+        if (!OUTPUT_ARGS.includes(k)) {
+            rest[k] = v;
+            continue;
+        }
+        if (v === undefined || v === null || v === '') continue;
+        if (k === 'field') {
+            if (typeof v !== 'string') throw new Error('Invalid arguments:\n- field: must be a string');
+            out.field = v;
+            continue;
+        }
+        const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v;
+        if (typeof n !== 'number' || !Number.isInteger(n) || n < (k === 'max_chars' ? 1 : 0))
+            throw new Error(`Invalid arguments:\n- ${k}: must be an integer ≥ ${k === 'max_chars' ? 1 : 0}`);
+        if (k === 'char_offset') out.offset = n;
+        else out.limit = n;
+    }
+    return { rest, out };
+}
+
+/** inputSchema + the output arguments */
+const withOutput = (schema: Record<string, unknown>) => ({
+    ...schema,
+    properties: { ...((schema.properties as object) ?? {}), ...OUTPUT_PROPS },
+});
 
 export function createServer(opts: {
     cfg: Config;
@@ -204,7 +259,7 @@ export function createServer(opts: {
             ...extras.map((e) => ({
                 name: e.name,
                 description: e.description,
-                inputSchema: withPanel(e.inputSchema),
+                inputSchema: withPanel(withOutput(e.inputSchema)),
                 annotations: { readOnlyHint: true },
             })),
             ...tools.map((t) => ({
@@ -212,7 +267,7 @@ export function createServer(opts: {
                 description:
                     (VIEWS[t.name] ? `${t.description}\nReturns a compact view; pass full: true for the raw panel response.` : t.description) +
                     (t.kind === 'write' ? `\n${writeHint(t.name)}` : ''),
-                inputSchema: withPanel(
+                inputSchema: withPanel(withOutput(
                     VIEWS[t.name]
                         ? {
                               ...t.inputSchema,
@@ -222,7 +277,7 @@ export function createServer(opts: {
                               },
                           }
                         : t.inputSchema,
-                ),
+                )),
                 annotations: {
                     readOnlyHint: t.kind === 'read',
                     destructiveHint: t.kind === 'write' && (t.method === 'DELETE' || /delete|revoke|truncate|reset/i.test(t.name)),
@@ -247,7 +302,14 @@ export function createServer(opts: {
                 return { content: [{ type: 'text', text: render({ panels: list, mcpContract: opts.contractVersion }, { max: cfg.maxResponseChars, compact: cfg.compact }) }] };
             }
             const restored = privacy.restore(req.params.arguments ?? {}) as Record<string, unknown>;
-            let rest = restored;
+            const left = unknownPseudonyms(restored);
+            if (left.length)
+                throw new Error(
+                    `Unknown pseudonym(s): ${left.join(', ')}. They are not real values (probably from an earlier session or another privacy mode) ` +
+                        'and would be sent to the panel as is. Read the data again and use the values from the new answer.',
+                );
+            const { rest: noOutput, out: output } = outputArgs(restored);
+            let rest = noOutput;
             if (multi) {
                 const { panel: wanted, ...others } = restored;
                 panel = pickPanel(wanted);
@@ -271,6 +333,12 @@ export function createServer(opts: {
                 if (!t) throw new Error(`Unknown tool: ${name}`);
                 // only arguments the tool declares reach the panel; `full` is ours (compact views)
                 rejectUnknownArgs(t.inputSchema, args, VIEWS[name] ? ['full'] : []);
+                // a masked value written back would replace the real password / key in the panel
+                if (t.kind === 'write' && JSON.stringify(args).includes('[hidden]'))
+                    throw new Error(
+                        'The request contains "[hidden]" — a masked value from an earlier answer. Sending it would overwrite the real secret in the panel. ' +
+                            'Leave that field out or ask the user for the real value.',
+                    );
                 const { full, ...apiArgs } = args;
                 data = await callApi(client, t, VIEWS[name] ? apiArgs : args);
                 if (VIEWS[name] && full !== true) data = VIEWS[name](data);
@@ -283,7 +351,7 @@ export function createServer(opts: {
                     versions: { ...(multi ? { panelName: panel.name } : {}), panel: v.panel, mcpContract: v.contract, mcpServer: v.server },
                     ...(data as object),
                 };
-            let text = render(filter.apply(data), { max: cfg.maxResponseChars, compact: cfg.compact });
+            let text = render(filter.apply(data), { max: cfg.maxResponseChars, compact: cfg.compact, ...output });
             const w = warning(v, panel);
             if (w) text = `${w}\n${text}`;
             return { content: [{ type: 'text', text: label() + text }] };

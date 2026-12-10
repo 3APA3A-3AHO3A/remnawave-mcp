@@ -466,3 +466,88 @@ test('geocheck: compact report by default, raw with full: true, the cache keeps 
     assert.ok(JSON.parse(again).cached && !again.includes('"hops"'), 'cached answer is compact too');
     assert.ok(again.length < JSON.stringify(raw).length);
 });
+
+// ---- 1.6.0: no distortion — only secrets are masked, long answers are paged ----
+
+test('basic (the default): IPs, domains and usernames are real values, secrets are still hidden', async () => {
+    const { call } = await connect({ privacy: 'basic' });
+    const u = await call('get_user_by_id', { userId: 5 });
+    assert.ok(u.text.includes(PII.username) && u.text.includes(PII.email));
+    assertNoLeak(assert, u.text, [SECRETS.vlessUuid, SECRETS.trojan, SECRETS.ss, SECRETS.shortUuid]);
+    const p = await call('get_config_profiles', {});
+    assert.ok(p.text.includes('198.51.100.10/32') && p.text.includes('192.0.2.5'), p.text);
+    assert.ok(!/ip~/.test(p.text));
+    assertNoLeak(assert, p.text, ALL_SECRETS);
+    const n = await call('get_nodes', { full: true });
+    assert.ok(n.text.includes('5.6.7.8'));
+    assertNoLeak(assert, n.text, [SECRETS.proxyPass]);
+});
+
+test('strict: IPs in Xray routing rules stay real (config, not client data), client IPs are still pseudonyms', async () => {
+    const { call } = await connect({ privacy: 'strict' });
+    const p = await call('get_config_profiles', {});
+    assert.ok(p.text.includes('"198.51.100.10/32","2001:db8::1"') && p.text.includes('"source":["192.0.2.5"]'), p.text);
+    const h = await call('get_subscription_request_history', { size: 3 });
+    assertNoLeak(assert, h.text, [PII.ip]);
+});
+
+test('unknown pseudonyms are refused and never reach the panel (no "ip~…" in a config)', async () => {
+    for (const privacy of ['strict', 'basic']) {
+        const { call, log } = await connect({ privacy, readonly: false });
+        const r = await call('get_user_by_username', { username: 'user~abc123' });
+        assert.ok(r.isError);
+        assert.match(r.text, /Unknown pseudonym\(s\): user~abc123/);
+        const rule = { ip: ['ip~b2b804'], outboundTag: 'DIRECT' };
+        const w = await call('update_snippet', { body: { name: 's', snippet: [rule] } });
+        assert.ok(w.isError);
+        assert.match(w.text, /ip~b2b804/);
+        assert.ok(!log.some((l) => l.path.startsWith('/api/users/by-username') || l.path.startsWith('/api/snippets')), privacy);
+    }
+});
+
+test('strict: a known pseudonym inside a longer text argument is restored locally', async () => {
+    const { call, log } = await connect({ privacy: 'strict', readonly: false });
+    const pseudo = JSON.parse((await call('find_user', { telegramId: String(PII.telegramId) })).text).users[0].username;
+    const r = await call('update_host', { body: { uuid: '15f20d75-2140-4a9c-b6d5-3800f9139ace', remark: `for ${pseudo}` } });
+    assert.ok(!r.isError, r.text);
+    assert.equal(log.at(-1).body.remark, `for ${PII.username}`);
+});
+
+test('a masked "[hidden]" value is never written back to the panel', async () => {
+    const { call, log } = await connect({ readonly: false });
+    const r = await call('update_host', { body: { uuid: '15f20d75-2140-4a9c-b6d5-3800f9139ace', remark: '[hidden]' } });
+    assert.ok(r.isError);
+    assert.match(r.text, /overwrite the real secret/);
+    assert.ok(!log.some((l) => l.path === '/api/hosts/'));
+});
+
+test('long answers: machine-readable page header, char_offset gives the rest, field picks one value', async () => {
+    const { client, call, log } = await connect({ maxResponseChars: 800 });
+    const first = await call('get_nodes', { full: true });
+    assert.ok(!first.isError, first.text);
+    const head = JSON.parse(first.text.slice(0, first.text.indexOf('\n')))._page;
+    assert.equal(head.truncated, true);
+    assert.equal(head.char_offset, 0);
+    let body = first.text.slice(first.text.indexOf('\n') + 1);
+    let next = head.next_char_offset;
+    while (next !== null) {
+        const r = await call('get_nodes', { full: true, char_offset: next });
+        const page = JSON.parse(r.text.slice(0, r.text.indexOf('\n')))._page;
+        body += r.text.slice(r.text.indexOf('\n') + 1);
+        next = page.next_char_offset;
+    }
+    assert.equal(body.length, head.total_chars);
+    const nodes = JSON.parse(body);
+    assert.equal(nodes[0].system.info.cpuModel, 'X'.repeat(3000));
+    // field: one value only; output arguments never reach the panel
+    const f = await call('get_nodes', { full: true, field: '[0].name' });
+    assert.equal(f.text, 'NL-1');
+    assert.ok(log.every((l) => !('field' in (l.query ?? {})) && !('char_offset' in (l.query ?? {}))));
+    // extras (strict schemas) accept the output arguments too
+    const o = await call('panel_overview', { field: 'versions' });
+    assert.ok(!o.isError, o.text);
+    const bad = await call('get_nodes', { char_offset: -1 });
+    assert.ok(bad.isError);
+    const tools = (await client.listTools()).tools;
+    assert.ok(tools.every((t) => t.inputSchema.properties.field && t.inputSchema.properties.char_offset && t.inputSchema.properties.max_chars));
+});

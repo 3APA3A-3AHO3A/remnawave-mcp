@@ -13,7 +13,7 @@ export interface Config {
     panels: PanelConfig[];
     /** true — only tools with kind "read" are exposed */
     readonly: boolean;
-    /** strict (default) | basic | off — see src/redact.ts */
+    /** basic (default) | strict | off — see src/redact.ts */
     privacy: 'strict' | 'basic' | 'off';
     privacySalt?: string;
     /** privacy === 'off': credential-only tools are exposed too */
@@ -120,7 +120,7 @@ export function loadConfig(): Config {
     // Safe by default: write tools appear only with REMNAWAVE_READONLY=false.
     const readonly = (process.env.REMNAWAVE_READONLY || 'true').toLowerCase() !== 'false';
     // `||` instead of `??`: Claude extensions pass empty strings for fields left blank.
-    let privacy = (process.env.REMNAWAVE_PRIVACY || 'strict').toLowerCase();
+    let privacy = (process.env.REMNAWAVE_PRIVACY || 'basic').toLowerCase();
     if ((process.env.REMNAWAVE_SHOW_SECRETS ?? '').toLowerCase() === 'true') privacy = 'off';
     if (!['strict', 'basic', 'off'].includes(privacy))
         throw new Error('REMNAWAVE_PRIVACY must be strict, basic or off');
