@@ -57,14 +57,21 @@ const SECRET_LIST_KEYS = new Set(['shortIds']);
 const MAPPER_SECRET_TO_RE = /(passw(or)?d|uuid|(^|\.)id$|auth|secret|token|private_?key|psk|(^|\.)sid$|short_?id)/i;
 /** IPv4 / IPv6, optionally with a CIDR mask or a port; values like "geoip:private" in Xray rules are left alone */
 const IPV4 = '\\d{1,3}(?:\\.\\d{1,3}){3}';
-const IPV6 = '[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}';
+/** IPv6, also with an embedded IPv4 (::ffff:203.0.113.5) and a zone (fe80::1%eth0) */
+const IPV6 = `(?:(?:[0-9a-f]{0,4}:){2,6}${IPV4}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})(?:%[\\w.-]+)?`;
 const IP_RE = new RegExp(`^(?:(${IPV4})(?::(\\d{1,5}))?|\\[(${IPV6})\\]:(\\d{1,5})|(${IPV6}))(\\/\\d{1,3})?$`, 'i');
+/** any IPv4 / IPv6 inside a client-address value that is not a bare address ("tcp:[2a00::1]:443", "2a00::8a:51234") */
+const IP_ANY_RE = new RegExp(`(?<![0-9a-f:.])(?:(?:[0-9a-f]{0,4}:){2,6}${IPV4}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,}(?:%[\\w.-]+)?)|\\b${IPV4}\\b`, 'gi');
+/** IPv4-mapped IPv6 is the same client as the plain IPv4 */
+const MAPPED_V4_RE = new RegExp(`^::ffff:(${IPV4})$`, 'i');
 /** `source` — client address in torrent-blocker reports (Xray log), often "ip:port" */
 const IP_FIELDS = new Set(['ip', 'ips', 'requestIp', 'ipAddresses', 'source']);
 /** credentials inside any URL, e.g. a node proxy "socks5://user:pass@host:port" */
 const URL_CRED_RE = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi;
 /** IPv6 in free text: at least two colons and either "::" or a hex letter (so times like 12:30:45 stay) */
-const IPV6_TEXT_RE = /(?<![\w:])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?![\w:])/gi;
+const IPV6_TEXT_RE = /(?<![\w:])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:%[\w.-]+)?(?![\w:])/gi;
+/** IPv6 with an embedded IPv4 in free text (::ffff:203.0.113.5) */
+const IPV6_MAPPED_TEXT_RE = new RegExp(`(?<![\\w:])(?:[0-9a-f]{0,4}:){2,6}${IPV4}\\b`, 'gi');
 /** long device identifiers inside user agents, e.g. Happ/4.4.1/Android/17891107313301967618 */
 const UA_ID_RE = /\b[0-9a-f]{12,}\b/gi;
 const LINK_ARRAYS = new Set(['links', 'ssConfLinks']);
@@ -142,15 +149,24 @@ export class Privacy {
         return `${this.pseudo('host', host)}${m?.[2] ?? ''}`;
     }
 
+    /** Pseudonym of one client address; ::ffff:1.2.3.4 gets the pseudonym of 1.2.3.4. */
+    private ipToken(addr: string): string {
+        const v4 = addr.match(MAPPED_V4_RE)?.[1];
+        return String(this.pseudo('ip', v4 ?? addr.toLowerCase()));
+    }
+
     /** Pseudonymize only real IP addresses (Xray rules use the same "ip" key for geoip:… lists). */
     private pseudoIp(value: unknown): unknown {
         if (typeof value === 'string') {
             const m = value.match(IP_RE);
-            if (!m) return value;
-            // keep the port / mask visible, pseudonymize only the address — so "1.2.3.4:5555" and "1.2.3.4" match
-            const host = m[1] ?? m[3] ?? m[5];
-            const port = m[2] ?? m[4];
-            return `${this.pseudo('ip', host)}${port ? `:${port}` : ''}${m[6] ?? ''}`;
+            if (m) {
+                // keep the port / mask visible, pseudonymize only the address — so "1.2.3.4:5555" and "1.2.3.4" match
+                const host = m[1] ?? m[3] ?? m[5];
+                const port = m[2] ?? m[4];
+                return `${this.ipToken(host)}${port ? `:${port}` : ''}${m[6] ?? ''}`;
+            }
+            // not a bare address: every IPv4 / IPv6 inside is replaced (a client IP must never pass through)
+            return value.replace(IP_ANY_RE, (a) => (a.includes('.') || (a.match(/:/g) ?? []).length >= 2 ? this.ipToken(a) : a));
         }
         if (Array.isArray(value)) return value.map((v) => this.pseudoIp(v));
         if (value && typeof value === 'object') return this.apply(value);
@@ -252,8 +268,9 @@ export class Privacy {
         // an error may quote a config the panel rejected
         if (looksLikeConfigText(out)) out = maskConfigText(out);
         if (this.mode !== 'strict') return out;
-        out = out.replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, (m) => String(this.pseudo('ip', m)));
-        out = out.replace(IPV6_TEXT_RE, (m) => (m.includes('::') || /[a-f]/i.test(m) ? String(this.pseudo('ip', m)) : m));
+        out = out.replace(IPV6_MAPPED_TEXT_RE, (m) => this.ipToken(m));
+        out = out.replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, (m) => this.ipToken(m));
+        out = out.replace(IPV6_TEXT_RE, (m) => (m.includes('::') || /[a-f]/i.test(m) ? this.ipToken(m) : m));
         out = out.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, (m) => String(this.pseudo('email', m)));
         for (const [token, real] of this.reverse) {
             const r = String(real);
