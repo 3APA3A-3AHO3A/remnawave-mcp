@@ -4,9 +4,11 @@ import { createHmac, randomBytes } from 'node:crypto';
  * Privacy filter for everything the server sends to the chat.
  *
  * REMNAWAVE_PRIVACY:
- *   basic (default) — only credentials hidden; IPs, domains, usernames and the rest are shown as they are;
- *   strict          — credentials hidden + client personal data replaced by pseudonyms
- *                     (IPs inside routing rules of configs are never pseudonymized: they are config, not client data);
+ *   strict (default) — credentials hidden + client personal data replaced by pseudonyms. Infrastructure is
+ *                      shown as is: node / host / DNS addresses, IPs and domains in configs, profiles, templates
+ *                      and routing rules (an IP list of a routing rule is config, never client data).
+ *                      IPs in panel error texts are still pseudonymized (an error may quote a client address);
+ *   basic            — only credentials hidden;
  *   off             — raw API responses (not recommended).
  *
  * Credentials (always hidden unless "off"): Reality private keys, node SECRET_KEY, passwords,

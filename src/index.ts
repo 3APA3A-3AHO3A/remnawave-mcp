@@ -35,8 +35,8 @@ async function main() {
     const opts = { cfg, tools: all, extras, serverVersion: SERVER_VERSION, contractVersion: CONTRACT_VERSION };
 
     if (http) {
-        if (!cfg.readonly || cfg.privacy === 'off')
-            console.error('WARNING: HTTP mode with write access or the privacy filter off. A leaked HTTP token grants this access; use HTTPS.');
+        if (!cfg.readonly || cfg.privacy !== 'strict')
+            console.error('WARNING: HTTP mode with write access or relaxed privacy. A leaked HTTP token grants this access; use HTTPS.');
         // Even a configured stdio pseudonym salt must not correlate different HTTP sessions.
         const listener = createHttpServer(http, () =>
             createServer({ ...opts, cfg: { ...cfg, privacySalt: undefined } }).server,

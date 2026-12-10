@@ -7,7 +7,8 @@ import { createRequire } from 'node:module';
 import { createServer } from '../dist/server.js';
 import { buildRegistry } from '../dist/registry.js';
 import { availableExtras } from '../dist/extras.js';
-import { SECRETS, PII, user, configProfile, history, assertNoLeak } from './helpers.mjs';
+import { SECRETS, PII, user, configProfile, history, snippets, assertNoLeak } from './helpers.mjs';
+import { Privacy } from '../dist/redact.js';
 
 function cfg(over = {}) {
     return {
@@ -483,10 +484,15 @@ test('basic (the default): IPs, domains and usernames are real values, secrets a
     assertNoLeak(assert, n.text, [SECRETS.proxyPass]);
 });
 
-test('strict: IPs in Xray routing rules stay real (config, not client data), client IPs are still pseudonyms', async () => {
+test('strict (the default): server, node and config addresses stay real, IPs in Xray routing rules stay real (config, not client data), client IPs are still pseudonyms', async () => {
     const { call } = await connect({ privacy: 'strict' });
     const p = await call('get_config_profiles', {});
     assert.ok(p.text.includes('"198.51.100.10/32","2001:db8::1"') && p.text.includes('"source":["192.0.2.5"]'), p.text);
+    // infrastructure addresses: outbound servers in configs, node address
+    const snip = JSON.stringify(new Privacy('strict').apply(snippets()));
+    assert.ok(snip.includes('203.0.113.10') && snip.includes('203.0.113.12') && snip.includes('gw.example.com'), snip);
+    const n = await call('get_nodes', { full: true });
+    assert.ok(n.text.includes('5.6.7.8'), n.text);
     const h = await call('get_subscription_request_history', { size: 3 });
     assertNoLeak(assert, h.text, [PII.ip]);
 });
