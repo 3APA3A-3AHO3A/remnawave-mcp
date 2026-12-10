@@ -9,7 +9,7 @@ import type { Config } from './config.js';
 import { RemnawaveClient } from './client.js';
 import type { ApiTool } from './registry.js';
 import type { ExtraTool } from './extras.js';
-import { Privacy, unknownPseudonyms } from './redact.js';
+import { Privacy, containsMasked, unknownPseudonyms } from './redact.js';
 import { render } from './format.js';
 import { Cooldown, capPageSize } from './limits.js';
 import { buildPrompts } from './prompts.js';
@@ -334,7 +334,7 @@ export function createServer(opts: {
                 // only arguments the tool declares reach the panel; `full` is ours (compact views)
                 rejectUnknownArgs(t.inputSchema, args, VIEWS[name] ? ['full'] : []);
                 // a masked value written back would replace the real password / key in the panel
-                if (t.kind === 'write' && JSON.stringify(args).includes('[hidden]'))
+                if (t.kind === 'write' && containsMasked(args))
                     throw new Error(
                         'The request contains "[hidden]" — a masked value from an earlier answer. Sending it would overwrite the real secret in the panel. ' +
                             'Leave that field out or ask the user for the real value.',
