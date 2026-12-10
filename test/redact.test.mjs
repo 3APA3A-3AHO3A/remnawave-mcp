@@ -175,3 +175,50 @@ test('host mappers: credentials written by "set" are hidden, other operations st
     }
     assert.ok(JSON.stringify(new Privacy('off').apply(host)).includes(cred), 'privacy off shows the raw value');
 });
+
+test('strict: client IPv6 in every form is pseudonymized, the same client keeps one pseudonym', () => {
+    const p = new Privacy('strict');
+    const forms = {
+        plain: '2a02:6b8:c00:1::abcd',
+        upper: '2A02:6B8:C00:1::ABCD',
+        bracketPort: '[2a02:6b8:c00:1::abcd]:51234',
+        full: '2001:0db8:0000:0000:0000:ff00:0042:8329',
+        noLetters: '2001:0:0:0:0:0:0:1',
+        zone: 'fe80::1%eth0',
+        cidr: '2a02:6b8::/32',
+        mapped: '::ffff:203.0.113.5',
+        withProto: 'tcp:[2a02:6b8:c00:1::abcd]:443',
+        unbracketedPort: '2a00:1450:4010:c05::8a:51234',
+    };
+    for (const [name, ip] of Object.entries(forms)) {
+        for (const key of ['ip', 'requestIp', 'source']) {
+            const out = JSON.stringify(p.apply({ [key]: ip }));
+            assert.match(out, /ip~[0-9a-f]{6}/, `${name} in ${key}: ${out}`);
+            for (const part of ['2a02', '6b8', 'abcd', '0db8', 'ff00', '8329', 'fe80', 'eth0', '203.0.113', '1450', 'c05'])
+                if (ip.toLowerCase().includes(part)) assert.ok(!out.toLowerCase().includes(part), `${name} in ${key} leaked ${part}: ${out}`);
+        }
+    }
+    const token = (v) => JSON.parse(JSON.stringify(p.apply({ ip: v }))).ip;
+    assert.equal(token(forms.plain), token(forms.upper));
+    assert.equal(token(forms.bracketPort), `${token(forms.plain)}:51234`);
+    assert.equal(token(forms.mapped), token('203.0.113.5'));
+    // lists of client IPs (connections), objects with ip + lastSeen
+    const conn = JSON.stringify(p.apply({ users: [{ userId: 1, ips: [{ ip: forms.plain, lastSeen: '2026-12-10T10:00:00Z' }, { ip: forms.mapped }] }] }));
+    assert.ok(!conn.includes('2a02') && !conn.includes('203.0.113'), conn);
+    // config values that are not addresses stay
+    assert.equal(token('geoip:private'), 'geoip:private');
+    assert.equal(token('ext:geoip.dat:ru'), 'ext:geoip.dat:ru');
+});
+
+test('strict: IPv6 in config rules and node addresses stays real; basic leaves client IPv6 as is', () => {
+    const p = new Privacy('strict');
+    const cfg = { routing: { rules: [{ ip: ['2001:db8::/32', '::ffff:198.51.100.1'], outboundTag: 'DIRECT' }] }, node: { address: '2001:db8::10' } };
+    assert.deepEqual(p.apply(cfg), cfg);
+    assert.equal(new Privacy('basic').apply({ ip: '2a02:6b8::1' }).ip, '2a02:6b8::1');
+});
+
+test('strict: IPv6 (also IPv4-mapped and with a zone) in error texts is scrubbed, times are not', () => {
+    const t = new Privacy('strict').text('client ::ffff:203.0.113.5 and fe80::1%eth0 failed at 12:30:45');
+    assert.ok(!t.includes('203.0.113') && !t.includes('fe80') && !t.includes('eth0'), t);
+    assert.ok(t.includes('12:30:45'));
+});
