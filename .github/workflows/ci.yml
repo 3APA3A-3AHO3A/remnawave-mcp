@@ -4,6 +4,9 @@ on:
   pull_request:
   # запуск по кнопке и из «Panel release check» для ветки его PR
   workflow_dispatch:
+# проверкам нужен только просмотр кода: токен без прав записи
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,7 +16,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run build
       # проверка, что инструменты собираются из контракта
       - run: npm run list-tools:all

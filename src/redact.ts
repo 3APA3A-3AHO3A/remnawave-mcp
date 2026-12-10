@@ -108,6 +108,35 @@ export function maskConfigText(text: string): string {
     });
 }
 
+/** A base64 field of a config (`encodedTemplateYaml`): its text when the value is real base64 of UTF-8 text, else null. */
+export function decodeBase64Field(key: string, value: string): string | null {
+    if (!/^encoded/i.test(key) || value.length <= 8 || !/^[A-Za-z0-9+/=\s]+$/.test(value)) return null;
+    const decoded = Buffer.from(value, 'base64').toString('utf8');
+    // only text that round-trips is a real base64 config; anything else is left to the plain string rules
+    return !decoded.includes('\uFFFD') && Buffer.from(decoded, 'utf8').toString('base64').replace(/=+$/, '') === value.replace(/\s|=+$/g, '')
+        ? decoded
+        : null;
+}
+
+/** Visit every string of tool arguments, base64 config fields decoded (a masked value or a pseudonym can hide there). */
+function eachText(value: unknown, fn: (s: string) => void, key = ''): void {
+    if (typeof value === 'string') {
+        fn(value);
+        const decoded = decodeBase64Field(key, value);
+        if (decoded !== null) fn(decoded);
+    } else if (Array.isArray(value)) for (const v of value) eachText(v, fn);
+    else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) eachText(v, fn, k);
+}
+
+/** Tool arguments hold "[hidden]" — a masked value from an earlier answer (also inside a base64 config field). */
+export function containsMasked(value: unknown): boolean {
+    let found = false;
+    eachText(value, (s) => {
+        if (s.includes(MASK)) found = true;
+    });
+    return found;
+}
+
 const looksLikeConfigText = (s: string) => s.length > 8 && (s.includes('\n') || /^\s*[[{]/.test(s) || /\{[^}]*:/.test(s));
 
 export class Privacy {
@@ -239,12 +268,8 @@ export class Privacy {
     /** A string value: connection links and URL credentials; a config kept as text (JSON, YAML, base64 YAML) is masked inside. */
     private applyText(value: string, key: string, inUser: boolean): string {
         if (PEM_PRIVATE_RE.test(value)) return MASK;
-        if (/^encoded/i.test(key) && value.length > 8 && /^[A-Za-z0-9+/=\s]+$/.test(value)) {
-            const decoded = Buffer.from(value, 'base64').toString('utf8');
-            // only text that round-trips is a real base64 config; anything else is left to the plain string rules
-            if (!decoded.includes('\uFFFD') && Buffer.from(decoded, 'utf8').toString('base64').replace(/=+$/, '') === value.replace(/\s|=+$/g, ''))
-                return Buffer.from(this.applyText(decoded, '', inUser), 'utf8').toString('base64');
-        }
+        const decoded = decodeBase64Field(key, value);
+        if (decoded !== null) return Buffer.from(this.applyText(decoded, '', inUser), 'utf8').toString('base64');
         if (/^\s*[[{]/.test(value)) {
             try {
                 const parsed: unknown = JSON.parse(value);
@@ -284,19 +309,29 @@ export class Privacy {
      * A whole-string pseudonym gets the original value (also a number), one inside a longer text
      * (a config sent as JSON / YAML) is replaced in place.
      */
-    restore(value: unknown): unknown {
+    restore(value: unknown, key = ''): unknown {
         if (this.mode !== 'strict') return value;
         if (typeof value === 'string') {
             if (this.reverse.has(value)) return this.reverse.get(value);
-            return value.replace(PSEUDONYM_RE, (t) => (this.reverse.has(t) ? String(this.reverse.get(t)) : t));
+            // a config sent as base64 (encodedTemplateYaml): restore inside the decoded text, encode back
+            const decoded = decodeBase64Field(key, value);
+            if (decoded !== null) {
+                const restored = this.restoreText(decoded);
+                return restored === decoded ? value : Buffer.from(restored, 'utf8').toString('base64');
+            }
+            return this.restoreText(value);
         }
         if (Array.isArray(value)) return value.map((v) => this.restore(v));
         if (value && typeof value === 'object') {
             const out: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = this.restore(v);
+            for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = this.restore(v, k);
             return out;
         }
         return value;
+    }
+
+    private restoreText(value: string): string {
+        return value.replace(PSEUDONYM_RE, (t) => (this.reverse.has(t) ? String(this.reverse.get(t)) : t));
     }
 }
 
@@ -305,9 +340,10 @@ export class Privacy {
  * REMNAWAVE_PRIVACY_SALT, basic mode). Sent to the panel they would end up in a config as is
  * (e.g. an Xray rule "ip": ["ip~b2b804"] breaks every client), so the call is refused instead.
  */
-export function unknownPseudonyms(value: unknown, found = new Set<string>()): string[] {
-    if (typeof value === 'string') for (const m of value.match(PSEUDONYM_RE) ?? []) found.add(m);
-    else if (Array.isArray(value)) for (const v of value) unknownPseudonyms(v, found);
-    else if (value && typeof value === 'object') for (const v of Object.values(value)) unknownPseudonyms(v, found);
+export function unknownPseudonyms(value: unknown): string[] {
+    const found = new Set<string>();
+    eachText(value, (s) => {
+        for (const m of s.match(PSEUDONYM_RE) ?? []) found.add(m);
+    });
     return [...found];
 }
