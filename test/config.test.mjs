@@ -9,17 +9,17 @@ function withEnv(env, fn) {
     try { return fn(); } finally { process.env = saved; }
 }
 
-test('defaults: read-only, basic privacy (secrets only), /api suffix stripped', () => {
+test('defaults: read-only, strict privacy, /api suffix stripped', () => {
     const c = withEnv({ REMNAWAVE_BASE_URL: 'https://p.example.com/api/', REMNAWAVE_API_TOKEN: 't' }, loadConfig);
     assert.equal(c.readonly, true);
-    assert.equal(c.privacy, 'basic');
+    assert.equal(c.privacy, 'strict');
     assert.equal(c.baseUrl, 'https://p.example.com');
     assert.equal(c.headers['X-Forwarded-Proto'], undefined);
 });
 
 test('empty strings from the Claude extension fall back to defaults', () => {
     const c = withEnv({ REMNAWAVE_BASE_URL: 'https://p', REMNAWAVE_API_TOKEN: 't', REMNAWAVE_PRIVACY: '', REMNAWAVE_READONLY: '', REMNAWAVE_API_KEY: '' }, loadConfig);
-    assert.equal(c.privacy, 'basic');
+    assert.equal(c.privacy, 'strict');
     assert.equal(c.readonly, true);
     assert.equal(c.headers['X-Api-Key'], undefined);
 });
