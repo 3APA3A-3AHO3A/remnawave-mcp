@@ -7,7 +7,7 @@
   <a href="https://github.com/3APA3A-3AHO3A/remnawave-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/3APA3A-3AHO3A/remnawave-mcp/ci.yml?branch=main&label=CI"></a>
   <a href="https://github.com/remnawave"><img alt="Remnawave" src="https://img.shields.io/badge/Remnawave-3.0%20%E2%80%93%203.4.11-0e8a9e"></a>
   <a href="https://modelcontextprotocol.io"><img alt="MCP" src="https://img.shields.io/badge/MCP-Claude%20%C2%B7%20Cursor%20%C2%B7%20VS%20Code%20%C2%B7%20any%20client-8957e5"></a>
-  <a href="https://github.com/3APA3A-3AHO3A/remnawave-mcp/actions/workflows/ci.yml"><img alt="tests" src="https://img.shields.io/badge/tests-84%20passed-3fb950"></a>
+  <a href="https://github.com/3APA3A-3AHO3A/remnawave-mcp/actions/workflows/ci.yml"><img alt="tests" src="https://img.shields.io/badge/tests-92%20passed-3fb950"></a>
   <a href="https://github.com/3APA3A-3AHO3A/remnawave-mcp/pkgs/container/remnawave-mcp"><img alt="docker" src="https://img.shields.io/badge/docker-ghcr.io%20%C2%B7%20amd64%20%7C%20arm64-1f6feb"></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/3APA3A-3AHO3A/remnawave-mcp?color=6e7681"></a>
 </p>
@@ -22,7 +22,7 @@ MCP server for the [Remnawave](https://github.com/remnawave) **3.x** panel. It g
 > **Quick start.** In Claude Desktop — download `remnawave-3.4.mcpb` from the [latest release](https://github.com/3APA3A-3AHO3A/remnawave-mcp/releases/latest) and open it, that’s all. In any other client — build the server with three commands or pull the Docker image, then paste the ready settings block from “Connecting a client” below.
 
 > [!IMPORTANT]
-> **Privacy.** Panel responses are filtered on your machine before they reach the chat: keys and passwords are hidden, clients are replaced with pseudonyms like `user~3fa2c1`.
+> **Privacy.** Panel responses are filtered on your machine before they reach the chat: keys, passwords and subscription links are hidden, everything else (IPs, domains, rules) is shown as is. Optionally (`strict`) clients are replaced with pseudonyms like `user~3fa2c1`.
 
 ## What it looks like
 
@@ -35,7 +35,8 @@ MCP server for the [Remnawave](https://github.com/remnawave) **3.x** panel. It g
 - **Read-only by default.** Nothing in the panel changes unless you explicitly enable write tools.
 - **Always matches your panel version.** Tools are not hand-written: they are generated at startup from the official [`@remnawave/backend-contract`](https://www.npmjs.com/package/@remnawave/backend-contract) package. Panel updated → bump the package → rebuild.
 - **Secrets are never exposed:** panel login, passkeys, node SECRET_KEY, API tokens, SSH tickets and the node SSH key vault. The panel's web terminal is not reachable through MCP — to let an assistant work on a server, use a separate SSH MCP with a restricted user.
-- **A leaked chat leaks neither keys nor clients.** Reality private keys, passwords, UUIDs and connection links are hidden; client personal data (username, email, Telegram ID, IP, HWID) is replaced with pseudonyms. See [Privacy](#privacy).
+- **A leaked chat does not leak keys.** Reality private keys, passwords, short IDs, UUIDs and connection links are hidden; other data is not altered. In `strict` mode client personal data (username, email, Telegram ID, IP, HWID) is replaced with pseudonyms. See [Privacy](#privacy).
+- **No silent cuts.** A long answer is split into parts: a first line `{"_page":{"truncated":true,…,"next_char_offset":N}}` says there is more, and a call with `char_offset=N` returns it. The `field` argument (e.g. `response.templateYaml`) returns one value whole; base64 templates are shown decoded.
 - **Ready-made reports in one call:** `panel_overview` (panel summary), `user_report` (everything about a client), `sharing_suspects` (who shares a subscription), plus `find_user`, `geocheck_node`, `node_connections`, `user_connections`.
 - **Several panels in one server.** Connect two or three panels (or more) — the assistant picks the right one by name, and every answer says which panel it came from. See [Several panels](#several-panels).
 - **Prompt templates** in clients that support MCP prompts: "Panel summary", "Client review", "Sharing audit", "Node check".
@@ -456,7 +457,7 @@ Up to 32 sessions are allowed; sessions expire after 30 minutes of inactivity
 (checked once a minute). This is a shared access key, not multi-user authorization:
 any key holder can access all configured panels. Restrict access and rate-limit at the reverse proxy.
 
-**Warning:** read-only and strict privacy are the defaults. As with stdio,
+**Warning:** read-only and basic privacy (secrets hidden) are the defaults. For HTTP access by others set `REMNAWAVE_PRIVACY=strict`. As with stdio,
 `REMNAWAVE_READONLY=false` enables writes and `REMNAWAVE_PRIVACY=off` disables
 masking. Leaking the HTTP token in write mode gives the holder write access to the panel.
 Avoid these modes unless necessary, use HTTPS and least-privilege panel tokens.
@@ -516,7 +517,7 @@ The old way — a separate `mcpServers` block per panel — still works, but the
 | `REMNAWAVE_NAME` | no | Panel name for the assistant (latin letters, digits, `-`, `_`), default `panel1`. Only matters with several panels |
 | `REMNAWAVE_2_BASE_URL`, `REMNAWAVE_2_API_TOKEN`, `REMNAWAVE_2_NAME` | no | Second panel; third — `REMNAWAVE_3_…` and so on. Per number as well: `REMNAWAVE_2_API_KEY`, `REMNAWAVE_2_HEADERS`, `REMNAWAVE_2_CF_ACCESS_CLIENT_ID`, `REMNAWAVE_2_CF_ACCESS_CLIENT_SECRET`. See [Several panels](#several-panels) |
 | `REMNAWAVE_READONLY` | no | `true` by default. `false` enables write tools (the token needs `write` too) |
-| `REMNAWAVE_PRIVACY` | no | `strict` by default, `basic` or `off` — see [Privacy](#privacy) |
+| `REMNAWAVE_PRIVACY` | no | `basic` by default (only secrets hidden), `strict` (client pseudonyms too) or `off` — see [Privacy](#privacy) |
 | `REMNAWAVE_PRIVACY_SALT` | no | Any long string — keeps pseudonyms stable across restarts |
 | `REMNAWAVE_SHOW_SECRETS` | no | Legacy: `true` is the same as `REMNAWAVE_PRIVACY=off` (filter off, key tools exposed). Use `REMNAWAVE_PRIVACY` |
 | `REMNAWAVE_API_KEY` | no | `X-Api-Key` header — panel behind Caddy with a secret path |
@@ -524,7 +525,7 @@ The old way — a separate `mcpServers` block per panel — still works, but the
 | `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` | no | Panel behind Cloudflare Access |
 | `REMNAWAVE_TOOLS_EXCLUDE` | no | Hide tools (comma-separated) |
 | `REMNAWAVE_TOOLS_INCLUDE` | no | Expose only these tools |
-| `REMNAWAVE_MAX_RESPONSE_CHARS` | no | Max response length, default 60000. Long lists are shortened with a "shown N of M" note. 0 — no limit |
+| `REMNAWAVE_MAX_RESPONSE_CHARS` | no | Size of one part of an answer, default 60000. A long answer is split into parts (`char_offset`), nothing is dropped. 0 — no limit |
 | `REMNAWAVE_COMPACT` | no | `true` by default — compact responses without empty fields and duplicates. `false` — as returned by the panel |
 | `REMNAWAVE_MAX_PAGE_SIZE` | no | Cap for list page size per request, default 200 (0 — no cap). Exception: `sharing_suspects` reads up to 1000 latest subscription requests by design (`records`) |
 | `REMNAWAVE_GEOCHECK_COOLDOWN_MIN` | no | At most one GeoCheck per node every N minutes, default 30 (0 — no limit) |
@@ -566,16 +567,16 @@ GeoCheck and connection lists run on the node and cost its traffic, so a repeate
 
 Everything the server returns ends up in the chat history, so panel responses are filtered **on your machine**, before they reach the model.
 
-| Data | `strict` (default) | `basic` | `off` |
+| Data | `strict` | `basic` (default) | `off` |
 |---|---|---|---|
 | Reality private keys & shortId(s), UUIDs and `auth` of cascade outbounds in snippets, passwords and UUIDs that host mappers write into the config, SECRET_KEY, passwords (incl. in node proxy URLs), API keys and tokens, proxy logins and passwords (`user`/`pass` in Xray socks/http outbounds, `username`/`password` in mihomo and sing-box), proxy UUIDs, WireGuard keys, `Authorization` headers, TLS private keys, the same inside configs kept as text (JSON strings, YAML and `encodedTemplateYaml` of subscription templates), error texts | hidden | hidden | visible |
 | VLESS UUID, `vless://`, `ss://`… links, subscription shortUuid & URL | hidden | hidden | visible |
 | "Connection keys" and "raw subscription" tools | unavailable | unavailable | available |
 | username, email, Telegram ID, client notes | pseudonym | visible | visible |
-| client IP addresses (incl. with a port and in torrent-blocker reports), HWID (incl. device IDs in User-Agent), client computer names (`DESKTOP-…`) | pseudonym | visible | visible |
+| client IP addresses (incl. with a port and in torrent-blocker reports; IPs in routing rules of configs are always shown as is), HWID (incl. device IDs in User-Agent), client computer names (`DESKTOP-…`) | pseudonym | visible | visible |
 | panel user ID, status, traffic, dates, nodes, statistics | visible | visible | visible |
 
-**Pseudonyms.** Instead of `ivan_petrov` the model sees `user~dca596`, instead of an IP — `ip~f055f3`. Equal values get equal pseudonyms, so the model can still notice "two clients share an IP" without learning it. A pseudonym can be passed back as a tool argument — the server resolves it locally.
+**Pseudonyms (`strict`).** Instead of `ivan_petrov` the model sees `user~dca596`, instead of an IP — `ip~f055f3`. Equal values get equal pseudonyms, so the model can still notice "two clients share an IP" without learning it. A pseudonym can be passed back as a tool argument — the server resolves it locally, also inside a text. An unknown pseudonym (from an earlier session) is never sent to the panel — the call fails; a write containing `[hidden]` is refused too, so a mask never replaces a real password or key.
 
 Need the real data? Open the client in the panel by their ID.
 
@@ -599,7 +600,7 @@ Also:
 $env:REMNAWAVE_BASE_URL="https://panel.example.com"; $env:REMNAWAVE_API_TOKEN="YOUR_TOKEN"; node dist/index.js
 ```
 
-A line like `remnawave-mcp 1.5.2: 91 tools, read-only, privacy strict, https://panel.example.com` (with several panels — `… 2 panels: main (https://…), second (https://…)`) means the server starts (it then waits for a client — stop it with `Ctrl+C`). An error instead — look it up in the table.
+A line like `remnawave-mcp 1.6.0: 91 tools, read-only, privacy basic, https://panel.example.com` (with several panels — `… 2 panels: main (https://…), second (https://…)`) means the server starts (it then waits for a client — stop it with `Ctrl+C`). An error instead — look it up in the table.
 
 | Symptom | Fix |
 |---|---|
@@ -661,7 +662,7 @@ src/
 ### For developers
 
 ```bash
-npm test                    # 84 tests: privacy (nothing leaks), reports, limits, tool list, several panels
+npm test                    # 92 tests: privacy (nothing leaks), reports, limits, tool list, several panels
 npm run pack:mcpb           # extension for the current version → build/remnawave-3.4.mcpb
 npm run pack:mcpb -- --all  # for every 3.x version → build/remnawave-3.0.mcpb … remnawave-3.4.mcpb
 ```

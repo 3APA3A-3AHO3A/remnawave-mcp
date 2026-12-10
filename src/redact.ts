@@ -4,9 +4,10 @@ import { createHmac, randomBytes } from 'node:crypto';
  * Privacy filter for everything the server sends to the chat.
  *
  * REMNAWAVE_PRIVACY:
- *   strict (default) — credentials hidden + client personal data replaced by pseudonyms;
- *   basic            — only credentials hidden;
- *   off              — raw API responses (not recommended).
+ *   basic (default) — only credentials hidden; IPs, domains, usernames and the rest are shown as they are;
+ *   strict          — credentials hidden + client personal data replaced by pseudonyms
+ *                     (IPs inside routing rules of configs are never pseudonymized: they are config, not client data);
+ *   off             — raw API responses (not recommended).
  *
  * Credentials (always hidden unless "off"): Reality private keys, node SECRET_KEY, passwords,
  * API keys, user VLESS UUID, subscription links and anything that looks like vless:// ss:// … links.
@@ -65,6 +66,10 @@ const IPV6_TEXT_RE = /(?<![\w:])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?![\w:])/gi
 /** long device identifiers inside user agents, e.g. Happ/4.4.1/Android/17891107313301967618 */
 const UA_ID_RE = /\b[0-9a-f]{12,}\b/gi;
 const LINK_ARRAYS = new Set(['links', 'ssConfLinks']);
+/** a pseudonym as the strict filter writes it: user~3fa2c1, ip~91b0d4 … */
+export const PSEUDONYM_RE = /\b(?:user|email|tg|ip|hwid|host|note)~[0-9a-f]{6,64}\b/g;
+/** an Xray routing rule: its "ip" / "source" lists are configuration, never client data */
+const RULE_MARKERS = ['outboundTag', 'balancerTag', 'ruleTag'];
 const LINK_RE = /\b(vless|vmess|trojan|ss|ssr|hysteria2?|hy2|tuic|wireguard|wg):\/\/\S+/gi;
 
 /** personal-data field → pseudonym prefix */
@@ -195,10 +200,13 @@ export class Privacy {
                 ACCOUNT_SECRET_KEYS.some((k) => typeof obj[k] === 'string' && obj[k] !== '');
             // host mapper operation that writes a credential, e.g. { op: 'set', to: '$link.password', value: '<uuid>' }
             const isSecretSet = typeof obj.op === 'string' && typeof obj.to === 'string' && 'value' in obj && MAPPER_SECRET_TO_RE.test(obj.to);
+            const isRule = RULE_MARKERS.some((m) => typeof obj[m] === 'string');
             const out: Record<string, unknown> = {};
             for (const [k, v] of Object.entries(obj))
                 out[k] =
-                    (isAccount && k === 'id') ||
+                    isRule && IP_FIELDS.has(k) && (typeof v === 'string' || (Array.isArray(v) && v.every((x) => typeof x === 'string')))
+                        ? v
+                        : (isAccount && k === 'id') ||
                     (isProxy && ACCOUNT_LOGIN_KEYS.has(k) && typeof v === 'string' && v !== '') ||
                     (isSecretSet && k === 'value' && v !== '' && v !== null)
                         ? MASK
@@ -252,10 +260,17 @@ export class Privacy {
         return out;
     }
 
-    /** Swap pseudonyms in tool arguments back to real values (locally, never through the chat). */
+    /**
+     * Swap pseudonyms in tool arguments back to real values (locally, never through the chat).
+     * A whole-string pseudonym gets the original value (also a number), one inside a longer text
+     * (a config sent as JSON / YAML) is replaced in place.
+     */
     restore(value: unknown): unknown {
         if (this.mode !== 'strict') return value;
-        if (typeof value === 'string') return this.reverse.has(value) ? this.reverse.get(value) : value;
+        if (typeof value === 'string') {
+            if (this.reverse.has(value)) return this.reverse.get(value);
+            return value.replace(PSEUDONYM_RE, (t) => (this.reverse.has(t) ? String(this.reverse.get(t)) : t));
+        }
         if (Array.isArray(value)) return value.map((v) => this.restore(v));
         if (value && typeof value === 'object') {
             const out: Record<string, unknown> = {};
@@ -264,4 +279,16 @@ export class Privacy {
         }
         return value;
     }
+}
+
+/**
+ * Pseudonyms left in tool arguments after restore(): unknown to this server (another session, a restart without
+ * REMNAWAVE_PRIVACY_SALT, basic mode). Sent to the panel they would end up in a config as is
+ * (e.g. an Xray rule "ip": ["ip~b2b804"] breaks every client), so the call is refused instead.
+ */
+export function unknownPseudonyms(value: unknown, found = new Set<string>()): string[] {
+    if (typeof value === 'string') for (const m of value.match(PSEUDONYM_RE) ?? []) found.add(m);
+    else if (Array.isArray(value)) for (const v of value) unknownPseudonyms(v, found);
+    else if (value && typeof value === 'object') for (const v of Object.values(value)) unknownPseudonyms(v, found);
+    return [...found];
 }
