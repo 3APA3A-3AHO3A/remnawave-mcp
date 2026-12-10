@@ -62,7 +62,7 @@ export const configProfile = () => ({
                 },
             },
         ],
-        routing: { rules: [{ ip: ['geoip:private'], outboundTag: 'BLOCK' }, { ip: ['geoip:telegram'], balancerTag: 'eu' }] },
+        routing: { rules: [{ ip: ['geoip:private'], outboundTag: 'BLOCK' }, { ip: ['geoip:telegram'], balancerTag: 'eu' }, { ip: ['198.51.100.10/32', '2001:db8::1'], source: ['192.0.2.5'], outboundTag: 'DIRECT' }] },
     },
     inbounds: [{ uuid: 'i1', rawInbound: { streamSettings: { realitySettings: { privateKey: SECRETS.privateKey } } } }],
 });
