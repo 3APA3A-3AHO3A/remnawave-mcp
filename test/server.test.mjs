@@ -585,3 +585,16 @@ test('strict: a known pseudonym inside a base64 field is restored locally and re
     assert.ok(!r.isError, r.text);
     assert.equal(Buffer.from(log.at(-1).body.encodedTemplateYaml, 'base64').toString('utf8'), `# for ${PII.username}\nmode: rule\n`);
 });
+
+test('several panels: output arguments (field, char_offset, max_chars) work and never reach the panel', async () => {
+    const { call, logs } = await connectMulti();
+    const o = await call('panel_overview', { panel: 'main', field: 'versions' });
+    assert.ok(!o.isError, o.text);
+    const n = await call('get_nodes', { panel: 'second', full: true, max_chars: 300 });
+    assert.ok(!n.isError, n.text);
+    assert.match(n.text, /"_page"/);
+    const next = await call('get_nodes', { panel: 'second', full: true, max_chars: 300, char_offset: 300 });
+    assert.ok(!next.isError, next.text);
+    for (const log of Object.values(logs))
+        assert.ok(log.every((l) => !['field', 'char_offset', 'max_chars'].some((k) => k in (l.query ?? {}))));
+});

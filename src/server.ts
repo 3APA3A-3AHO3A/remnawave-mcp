@@ -311,7 +311,7 @@ export function createServer(opts: {
             const { rest: noOutput, out: output } = outputArgs(restored);
             let rest = noOutput;
             if (multi) {
-                const { panel: wanted, ...others } = restored;
+                const { panel: wanted, ...others } = noOutput;
                 panel = pickPanel(wanted);
                 rest = others;
             } else panel = panels[0];
