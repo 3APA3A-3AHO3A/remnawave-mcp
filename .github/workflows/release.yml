@@ -34,7 +34,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # скрипты установки пакетов не запускаются: у этого задания токен с правом записи
+      - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npm test
 

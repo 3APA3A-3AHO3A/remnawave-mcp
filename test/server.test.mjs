@@ -557,3 +557,31 @@ test('long answers: machine-readable page header, char_offset gives the rest, fi
     const tools = (await client.listTools()).tools;
     assert.ok(tools.every((t) => t.inputSchema.properties.field && t.inputSchema.properties.char_offset && t.inputSchema.properties.max_chars));
 });
+
+test('write: "[hidden]" and unknown pseudonyms are found inside base64 fields (encodedTemplateYaml) too', async () => {
+    const { call, log } = await connect({ privacy: 'strict', readonly: false });
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+    const uuid = '15f20d75-2140-4a9c-b6d5-3800f9139ace';
+    const hidden = await call('update_subscription_template', {
+        body: { uuid, encodedTemplateYaml: b64('proxies:\n  - {name: p, type: socks5, server: 1.2.3.4, port: 1080, password: "[hidden]"}\n') },
+    });
+    assert.ok(hidden.isError, hidden.text);
+    assert.match(hidden.text, /overwrite the real secret/);
+    const pseudo = await call('update_subscription_template', {
+        body: { uuid, encodedTemplateYaml: b64('rules:\n  - IP-CIDR,ip~b2b804/32,DIRECT\n') },
+    });
+    assert.ok(pseudo.isError, pseudo.text);
+    assert.match(pseudo.text, /ip~b2b804/);
+    assert.ok(!log.some((l) => l.path.startsWith('/api/subscription-templates')));
+});
+
+test('strict: a known pseudonym inside a base64 field is restored locally and re-encoded', async () => {
+    const { call, log } = await connect({ privacy: 'strict', readonly: false });
+    const pseudo = JSON.parse((await call('find_user', { telegramId: String(PII.telegramId) })).text).users[0].username;
+    const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+    const r = await call('update_subscription_template', {
+        body: { uuid: '15f20d75-2140-4a9c-b6d5-3800f9139ace', encodedTemplateYaml: b64(`# for ${pseudo}\nmode: rule\n`) },
+    });
+    assert.ok(!r.isError, r.text);
+    assert.equal(Buffer.from(log.at(-1).body.encodedTemplateYaml, 'base64').toString('utf8'), `# for ${PII.username}\nmode: rule\n`);
+});

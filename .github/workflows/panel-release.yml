@@ -20,6 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # токен не остаётся в .git/config, пока собирается и тестируется код нового контракта;
+          # для git push он подставляется только в шаге «Открыть Pull Request»
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -33,6 +37,8 @@ jobs:
           PANEL=$(gh api repos/remnawave/panel/releases/latest --jq .tag_name | sed 's/^v//')
           CURRENT=$(node -p "require('./package.json').dependencies['@remnawave/backend-contract']")
           echo "Панель (stable): $PANEL, контракт в проекте: $CURRENT"
+          # версия приходит из чужого репозитория и дальше идёт в команды и имя ветки — только X.Y.Z
+          if ! echo "$PANEL" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then echo "Неожиданный тег панели: $PANEL"; echo "update=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           echo "panel=$PANEL" >> "$GITHUB_OUTPUT"
           # обновляем только на более НОВУЮ версию (контракт могли поднять вручную раньше релиза панели)
           NEWER=$(node -e "const p=v=>v.split('.').map(Number);const [a,b]=[p(process.argv[1]),p(process.argv[2])];for(let i=0;i<3;i++){if((a[i]||0)!==(b[i]||0)){console.log((a[i]||0)>(b[i]||0));process.exit()}}console.log(false)" "$PANEL" "$CURRENT")
@@ -55,11 +61,12 @@ jobs:
           V=${{ steps.v.outputs.panel }}
           ZOD=$(npm view "@remnawave/backend-contract@$V" dependencies.zod)
           OURS=$(node -p "require('./package.json').dependencies.zod")
-          npm ci
+          # скрипты установки пакетов не запускаются (у задания токен с правом записи)
+          npm ci --ignore-scripts
           if [ "$(printf '%s\n%s\n' "$OURS" "$ZOD" | sort -V | tail -1)" != "$OURS" ]; then
-            npm i "@remnawave/backend-contract@$V" "zod@$ZOD" --save-exact
+            npm i "@remnawave/backend-contract@$V" "zod@$ZOD" --save-exact --ignore-scripts
           else
-            npm i "@remnawave/backend-contract@$V" --save-exact
+            npm i "@remnawave/backend-contract@$V" --save-exact --ignore-scripts
           fi
           npm run build
           npm run list-tools:all | tail -1
@@ -75,10 +82,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "panel-$V"
-          git commit -am "Контракт Remnawave $V (стабильный релиз панели)"
-          git push -u origin "panel-$V"
-          gh pr create --title "Remnawave $V: обновить контракт" --body "Вышел стабильный релиз панели **v$V**. Контракт обновлён, сборка, тесты (в т.ч. приватности) и npm audit прошли. Смержите, когда обновите свои панели до $V." --label dependencies || \
-          gh pr create --title "Remnawave $V: обновить контракт" --body "Вышел стабильный релиз панели **v$V**. Контракт обновлён, сборка, тесты (в т.ч. приватности) и npm audit прошли. Смержите, когда обновите свои панели до $V."
+          # хуки git не запускаются: их мог оставить код, выполненный при сборке
+          git -c core.hooksPath=/dev/null commit --no-verify -am "Контракт Remnawave $V (стабильный релиз панели)"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "panel-$V"
+          gh pr create --head "panel-$V" --title "Remnawave $V: обновить контракт" --body "Вышел стабильный релиз панели **v$V**. Контракт обновлён, сборка, тесты (в т.ч. приватности) и npm audit прошли. Смержите, когда обновите свои панели до $V." --label dependencies || \
+          gh pr create --head "panel-$V" --title "Remnawave $V: обновить контракт" --body "Вышел стабильный релиз панели **v$V**. Контракт обновлён, сборка, тесты (в т.ч. приватности) и npm audit прошли. Смержите, когда обновите свои панели до $V."
 
       # PR, открытый роботом, не запускает CI сам: GitHub ставит такой запуск в ожидание ручного одобрения.
       # Запускаем CI для ветки PR явно — галочка появится на PR как у обычных PR,
