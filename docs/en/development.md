@@ -34,6 +34,6 @@ npm run pack:mcpb -- --all  # for every 3.x version → build/remnawave-3.0.mcpb
 ```
 
 - **CI** on every push: build, tests, `npm audit`, extension build (downloadable from Actions → run → Artifacts).
-- **Release:** bump the version in `package.json`, add a `CHANGELOG.md` section, then either **Releases → Draft a new release** on GitHub (tag `vX.Y.Z`) or `git tag vX.Y.Z` + `git push origin vX.Y.Z`. GitHub builds, runs the tests and attaches `.mcpb` files for every 3.x version; an empty release text is filled from CHANGELOG.
+- **Release:** bump the version in `package.json`, add a `CHANGELOG.md` section, merge into `main`. GitHub runs the tests, creates the `vX.Y.Z` tag and a release with the CHANGELOG text, attaches `.mcpb` files for every 3.x version and publishes the Docker images. Manual releases still work: **Releases → Draft a new release** or `git push` of a tag.
 - **Before a release** update the static badges at the top of both READMEs (supported Remnawave versions, number of tests) and, if the wording changes, the banner and the chat example in `docs/` (plain SVG, the text is edited like any file).
 - **New panel version:** a daily workflow checks the latest stable Remnawave release and opens a PR with the updated contract.
