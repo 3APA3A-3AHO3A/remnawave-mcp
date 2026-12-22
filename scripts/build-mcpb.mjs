@@ -67,6 +67,10 @@ for (const [minor, contract] of targets(process.argv.includes('--all'))) {
     manifest.version = pkg.version;
     manifest.display_name = `Remnawave ${minor}`;
     manifest.description = `For Remnawave panel ${minor}.x. ${manifest.description}`;
+    // Claude Desktop shows no extension version on the settings page, so the first field's caption carries it.
+    // Not display_name: tool names are derived from it and would change with every release.
+    const firstField = Object.values(manifest.user_config)[0];
+    firstField.description = `Extension version / Версия расширения: ${pkg.version} · ${firstField.description}`;
     writeFileSync(join(stage, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
     // packer is fetched on demand (pinned), so it never lands in node_modules of the project

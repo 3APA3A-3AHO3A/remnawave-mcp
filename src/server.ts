@@ -250,7 +250,7 @@ export function createServer(opts: {
                 ? [
                       {
                           name: LIST_PANELS,
-                          description: 'Connected Remnawave panels: name and panel version. Pass the name as "panel" to the other tools.',
+                          description: 'Connected Remnawave panels: name and panel version, plus the version of this extension (mcpServer). Pass the name as "panel" to the other tools.',
                           inputSchema: { type: 'object', properties: {}, additionalProperties: false },
                           annotations: { readOnlyHint: true },
                       },
@@ -299,7 +299,7 @@ export function createServer(opts: {
                         return { name: p.name, panelVersion: v.panel ?? 'unknown (panel unreachable or no "system" scope)', warning: warning(v, p) };
                     }),
                 );
-                return { content: [{ type: 'text', text: render({ panels: list, mcpContract: opts.contractVersion }, { max: cfg.maxResponseChars, compact: cfg.compact }) }] };
+                return { content: [{ type: 'text', text: render({ panels: list, mcpContract: opts.contractVersion, mcpServer: opts.serverVersion }, { max: cfg.maxResponseChars, compact: cfg.compact }) }] };
             }
             const restored = privacy.restore(req.params.arguments ?? {}) as Record<string, unknown>;
             const left = unknownPseudonyms(restored);
