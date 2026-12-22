@@ -6,7 +6,7 @@
 $env:REMNAWAVE_BASE_URL="https://panel.example.com"; $env:REMNAWAVE_API_TOKEN="ВАШ_ТОКЕН"; node dist/index.js
 ```
 
-Строка `remnawave-mcp 1.6.6: 91 tools, read-only, privacy strict, https://panel.example.com` (с несколькими панелями — `… 2 panels: main (https://…), second (https://…)`) значит, что сервер запускается (дальше он ждёт клиента — закройте его `Ctrl+C`). Ошибка вместо неё — ищите её в таблице.
+Строка `remnawave-mcp 1.6.7: 91 tools, read-only, privacy strict, https://panel.example.com` (с несколькими панелями — `… 2 panels: main (https://…), second (https://…)`) значит, что сервер запускается (дальше он ждёт клиента — закройте его `Ctrl+C`). Ошибка вместо неё — ищите её в таблице.
 
 **Какая версия установлена.** В Claude Desktop — в подписи к первому полю настроек расширения (с 1.6.6); в любом клиенте — спросите ассистента: версия есть в ответе `panel_overview` (`mcpServer`).
 

@@ -37,16 +37,25 @@ export type PrivacyMode = 'strict' | 'basic' | 'off';
 
 const MASK = '[hidden]';
 const SECRET_KEY_RE =
-    /(private[-_]?key|secret|passw(or)?d|api_?key|token$|^vlessUuid$|^shortId$|^short[-_]id$|^pass$|^psk$|pre[-_]?shared[-_]?key|^auth[-_]?str(ing)?$|authorization$)/i;
+    /(private[-_]?key|secret|passw(or)?d|api[-_]?key|token$|^(set-)?cookie$|^vlessUuid$|^shortId$|^short[-_]id$|^pass$|^psk$|pre[-_]?shared[-_]?key|^auth[-_]?str(ing)?$|authorization$)/i;
 /** login of a proxy account: Xray socks/http users[].user, flat settings.user, "login" */
 const LOGIN_KEYS = new Set(['user', 'login']);
 /** in a proxy object (has "server" — mihomo / sing-box) or next to a password these are credentials, not the panel's user */
 const ACCOUNT_LOGIN_KEYS = new Set(['user', 'username', 'login', 'uuid', 'id']);
 const ACCOUNT_SECRET_KEYS = ['password', 'pass', 'passwd', 'auth-str', 'auth_str', 'psk'];
 const PEM_PRIVATE_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+/** key names of credentials in config text */
+const TEXT_SECRET_KEYS =
+    '(?:obfs[-_]?)?passw(?:or)?d|pass|username|user|login|uuid|private[-_]?key|secret[-_]?key|pre[-_]?shared[-_]?key|psk|auth[-_]?str|auth|token|secret|short[-_]?id|(?:proxy-)?authorization|(?:x-)?api[-_]?key|cookie';
 /** "key: value" / "\"key\": value" in config text (YAML, JSON, flow mappings like "{name: x, password: y}") */
-const TEXT_SECRET_RE =
-    /(^|[\s{,])(["']?)(passw(?:or)?d|pass|username|user|login|uuid|private[-_]?key|secret[-_]?key|pre[-_]?shared[-_]?key|psk|auth[-_]?str|auth|token|secret|short[-_]?id|(?:proxy-)?authorization)\2(\s*:\s*)(?![{\[])("[^"\n]*"|'[^'\n]*'|[^,}\]\n#]*[^,}\]\n#\s])/gim;
+const TEXT_SECRET_RE = new RegExp(
+    `(^|[\\s{,])(["']?)(${TEXT_SECRET_KEYS})\\2(\\s*:\\s*)(?![{\\[])("[^"\\n]*"|'[^'\\n]*'|[^,}\\]\\n#]*[^,}\\]\\n#\\s])`,
+    'gim',
+);
+/** a plain YAML scalar on its own line: there "," "]" and "#" (without a space before it) are part of the value */
+const YAML_LINE_SECRET_RE = new RegExp(`^([ \\t]*(?:-[ \\t]+)*)(${TEXT_SECRET_KEYS})(:[ \\t]+)(?![{\\["'&*|>])(\\S(?:[^\\n]*?\\S)??)(?=[ \\t]+#|[ \\t\\r]*$)`, 'gim');
+/** the line is a part of a flow mapping ("password: a, uuid: b" or "password: a}") — left to TEXT_SECRET_RE */
+const FLOW_TAIL_RE = /,\s*["']?[\w-]+["']?\s*:|[,}\]]$/;
 /** Hysteria "auth" is a credential; SOCKS inbounds use the same key for the mode name (noauth / password) */
 const AUTH_MODES = new Set(['noauth', 'password']);
 /** an object with one of these keys is a proxy account (outbound settings, vnext user) — its "id" is a credential */
@@ -73,12 +82,15 @@ const IPV6_TEXT_RE = /(?<![\w:])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:%[\w.-]+)
 /** IPv6 with an embedded IPv4 in free text (::ffff:203.0.113.5) */
 const IPV6_MAPPED_TEXT_RE = new RegExp(`(?<![\\w:])(?:[0-9a-f]{0,4}:){2,6}${IPV4}\\b`, 'gi');
 /** long device identifiers inside user agents, e.g. Happ/4.4.1/Android/17891107313301967618 */
-const UA_ID_RE = /\b[0-9a-f]{12,}\b/gi;
+const UA_ID_RE = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{12,}\b/gi;
 const LINK_ARRAYS = new Set(['links', 'ssConfLinks']);
 /** a pseudonym as the strict filter writes it: user~3fa2c1, ip~91b0d4 … */
 export const PSEUDONYM_RE = /\b(?:user|email|tg|ip|hwid|host|note)~[0-9a-f]{6,64}\b/g;
+const isPseudonym = (s: string) => s.replace(PSEUDONYM_RE, '') === '';
 /** an Xray routing rule: its "ip" / "source" lists are configuration, never client data */
 const RULE_MARKERS = ['outboundTag', 'balancerTag', 'ruleTag'];
+/** a connection record (torrent-blocker xrayReport) has an outboundTag too, but its "source" is a client address; a rule has none of these */
+const CONNECTION_MARKERS = ['ts', 'destination', 'email', 'routeTarget', 'originalTarget'];
 const LINK_RE = /\b(vless|vmess|trojan|ss|ssr|hysteria2?|hy2|tuic|wireguard|wg):\/\/\S+/gi;
 
 /** personal-data field → pseudonym prefix */
@@ -87,6 +99,7 @@ const PII_FIELDS: Record<string, string> = {
     email: 'email',
     allowedEmails: 'email',
     telegramId: 'tg',
+    allowedIds: 'tg', // Telegram IDs allowed to sign in to the panel
     ip: 'ip',
     ips: 'ip',
     requestIp: 'ip',
@@ -100,7 +113,10 @@ const USER_ONLY_PSEUDO: Record<string, string> = { description: 'note' };
 
 /** Mask "key: value" credentials in config text (YAML / JSON / flow mappings). */
 export function maskConfigText(text: string): string {
-    return text.replace(TEXT_SECRET_RE, (m, pre: string, q: string, key: string, sep: string, val: string) => {
+    const lines = text.replace(YAML_LINE_SECRET_RE, (m, pre: string, key: string, sep: string, val: string) =>
+        val === MASK || FLOW_TAIL_RE.test(val) || (/^auth$/i.test(key) && AUTH_MODES.has(val)) ? m : `${pre}${key}${sep}${MASK}`,
+    );
+    return lines.replace(TEXT_SECRET_RE, (m, pre: string, q: string, key: string, sep: string, val: string) => {
         const bare = val.replace(/^["']|["']$/g, '');
         if (bare === '' || bare === MASK || (/^auth$/i.test(key) && AUTH_MODES.has(bare))) return m;
         const quote = val.startsWith('"') ? '"' : val.startsWith("'") ? "'" : '';
@@ -218,6 +234,11 @@ export class Privacy {
             return Array.isArray(value) ? `${MASK} (${value.length} links)` : MASK;
         }
         if (key && SUBSCRIPTION_KEYS.has(key) && typeof value === 'string') return value === '' ? value : MASK;
+        // test_srr_matcher echoes the headers of our own request to the panel (reverse-proxy keys, cookies): names only
+        if (key === 'inputHeaders' && value && typeof value === 'object' && !Array.isArray(value))
+            return Object.fromEntries(Object.keys(value).map((k) => [k, MASK]));
+        // error text of one part of a combined report — the same rules as for a failed call
+        if (key === 'error' && typeof value === 'string') return this.text(value);
         if (strict && key) {
             if (IP_FIELDS.has(key)) return this.pseudoIp(value);
             if (key in PII_FIELDS) return this.pseudo(PII_FIELDS[key], value);
@@ -247,7 +268,7 @@ export class Privacy {
                 ACCOUNT_SECRET_KEYS.some((k) => typeof obj[k] === 'string' && obj[k] !== '');
             // host mapper operation that writes a credential, e.g. { op: 'set', to: '$link.password', value: '<uuid>' }
             const isSecretSet = typeof obj.op === 'string' && typeof obj.to === 'string' && 'value' in obj && MAPPER_SECRET_TO_RE.test(obj.to);
-            const isRule = RULE_MARKERS.some((m) => typeof obj[m] === 'string');
+            const isRule = RULE_MARKERS.some((m) => typeof obj[m] === 'string') && !CONNECTION_MARKERS.some((m) => m in obj);
             const out: Record<string, unknown> = {};
             for (const [k, v] of Object.entries(obj))
                 out[k] =
@@ -263,6 +284,50 @@ export class Privacy {
             return out;
         }
         return value;
+    }
+
+    /** User metadata is free-form (names, contacts, notes): in strict every text and number in it becomes a pseudonym. */
+    applyUserMetadata(value: unknown): unknown {
+        const filtered = this.apply(value);
+        if (this.mode !== 'strict') return filtered;
+        // `raw` keeps the original next to the filtered value, so a pseudonym always stands for the original
+        const hide = (v: unknown, raw: unknown): unknown => {
+            if (typeof v === 'number' || (typeof v === 'string' && v !== '' && v !== MASK && !isPseudonym(v)))
+                return this.pseudo('note', raw !== null && typeof raw === 'object' ? v : raw);
+            const at = (k: string | number) => (raw as Record<string | number, unknown> | null | undefined)?.[k];
+            if (Array.isArray(v)) return v.map((x, i) => hide(x, at(i)));
+            if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, hide(x, at(k))]));
+            return v;
+        };
+        return hide(filtered, value);
+    }
+
+    /**
+     * An answer may echo the arguments in fields that are normally shown as is (a rule condition, a free-form text).
+     * Real values that restore() put into this call go back to their pseudonyms.
+     */
+    hideRestored(value: unknown, args: unknown): unknown {
+        const used = new Map<string, string>();
+        if (this.mode === 'strict')
+            eachText(args, (s) => {
+                for (const t of s.match(PSEUDONYM_RE) ?? []) if (this.reverse.has(t)) used.set(String(this.reverse.get(t)), t);
+            });
+        if (!used.size) return value;
+        const pairs = [...used].sort((a, b) => b[0].length - a[0].length);
+        const hide = (v: unknown): unknown => {
+            if (typeof v === 'string') {
+                // a short value is replaced only as a whole: inside other words it would garble them
+                for (const [real, token] of pairs) {
+                    if (v === real) return token;
+                    if (real.length >= 4) v = (v as string).split(real).join(token);
+                }
+                return v;
+            }
+            if (Array.isArray(v)) return v.map(hide);
+            if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, hide(x)]));
+            return v;
+        };
+        return hide(value);
     }
 
     /** A string value: connection links and URL credentials; a config kept as text (JSON, YAML, base64 YAML) is masked inside. */

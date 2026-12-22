@@ -110,7 +110,7 @@ test('credentials inside URLs (node proxyUrl) are hidden, host stays readable', 
 
 test('IP with a port (torrent report source) gets the same pseudonym as the bare IP', () => {
     const p = new Privacy('strict');
-    const out = p.apply({ report: { xrayReport: { source: `${PII.ip}:5555` }, actionReport: { ip: PII.ip } } });
+    const out = p.apply({ report: { xrayReport: { email: '5', network: 'tcp', source: `${PII.ip}:5555`, destination: 'tcp:tracker.example.com:80', inboundTag: 'VLESS', outboundTag: 'TORRENT', ts: 1 }, actionReport: { ip: PII.ip } } });
     assert.equal(out.report.xrayReport.source, `${out.report.actionReport.ip}:5555`);
     assert.ok(!JSON.stringify(out).includes(PII.ip));
     assert.equal(p.apply({ source: 'xray' }).source, 'xray');
@@ -221,4 +221,56 @@ test('strict: IPv6 (also IPv4-mapped and with a zone) in error texts is scrubbed
     const t = new Privacy('strict').text('client ::ffff:203.0.113.5 and fe80::1%eth0 failed at 12:30:45');
     assert.ok(!t.includes('203.0.113') && !t.includes('fe80') && !t.includes('eth0'), t);
     assert.ok(t.includes('12:30:45'));
+});
+
+test('connection records with an outboundTag: client address is a pseudonym, real routing rules keep their IPs', () => {
+    const p = new Privacy('strict');
+    for (const source of [`tcp:${PII.ip}:5555`, '[2001:db8::7]:5555', PII.ip]) {
+        const out = JSON.stringify(p.apply({ xrayReport: { source, destination: 'tcp:tracker.example.com:80', outboundTag: 'TORRENT', ts: 1 } }));
+        assert.ok(!out.includes(PII.ip) && !out.includes('2001:db8::7'), out);
+        assert.ok(out.includes('tracker.example.com') && out.includes('TORRENT'));
+    }
+    const rule = { type: 'field', inboundTag: ['VLESS'], source: ['198.51.100.0/24'], ip: ['203.0.113.0/24'], network: 'tcp', outboundTag: 'DIRECT' };
+    assert.deepEqual(p.apply(rule), rule);
+});
+
+test('request headers echoed by the panel, API keys and cookies are hidden', () => {
+    for (const mode of ['strict', 'basic']) {
+        const out = new Privacy(mode).apply({
+            inputHeaders: { 'x-api-key': 'KEY_1', cookie: 'proxy=KEY_2', 'x-custom': 'KEY_3' },
+            outputHeaders: { 'X-Api-Key': 'KEY_4', cookie: 'KEY_5', 'profile-title': 'Title' },
+        });
+        assert.ok(!/KEY_\d/.test(JSON.stringify(out)), JSON.stringify(out));
+        assert.deepEqual(Object.keys(out.inputHeaders), ['x-api-key', 'cookie', 'x-custom']);
+        assert.equal(out.outputHeaders['profile-title'], 'Title');
+    }
+});
+
+test('strict: user metadata is pseudonymized as a whole and restored locally', () => {
+    const p = new Privacy('strict');
+    const data = { metadata: { phone: '+79990001122', city: 'Town', crmId: 123456, vip: true, none: null, password: 'SECRET_1', contacts: [{ email: PII.email }] } };
+    const out = p.applyUserMetadata(data);
+    const s = JSON.stringify(out);
+    assertNoLeak(assert, s, ['79990001122', 'Town', '123456', 'SECRET_1', PII.email]);
+    assert.equal(out.metadata.vip, true);
+    assert.equal(out.metadata.none, null);
+    assert.equal(out.metadata.password, '[hidden]');
+    assert.match(out.metadata.contacts[0].email, /^email~/);
+    assert.equal(p.restore(out.metadata.phone), '+79990001122');
+    assert.equal(p.restore(out.metadata.crmId), 123456);
+    const basic = new Privacy('basic').applyUserMetadata(data);
+    assert.equal(basic.metadata.phone, '+79990001122');
+    assert.equal(basic.metadata.password, '[hidden]');
+});
+
+test('error texts inside a combined report are scrubbed like a failed call', () => {
+    const out = new Privacy('strict').apply({ devices: { error: `no access for ${PII.ip} (${PII.email})` } });
+    assertNoLeak(assert, JSON.stringify(out), [PII.ip, PII.email]);
+});
+
+test('Telegram IDs allowed to sign in and UUID device ids in user agents become pseudonyms', () => {
+    const p = new Privacy('strict');
+    const out = p.apply({ telegram: { allowedIds: ['987654321'] }, userAgent: 'App/1.0/01234567-89ab-4cde-8f01-23456789abcd' });
+    assert.match(out.telegram.allowedIds[0], /^tg~/);
+    assert.match(out.userAgent, /^App\/1\.0\/hwid~[0-9a-f]{6}$/);
 });

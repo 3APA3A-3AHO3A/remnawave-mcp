@@ -104,3 +104,26 @@ test('panel objects are not mistaken for proxy accounts', () => {
     assert.equal(p.text('username: must be at least 3 characters'), 'username: must be at least 3 characters');
     assert.ok(!p.text(`Bad config: {"user": "${S.login}", "pass": "${S.pass}"}`).includes(S.pass));
 });
+
+test('YAML scalars with "#" or "," inside, obfs-password and API keys are hidden to the end of the value', () => {
+    const yaml = [
+        'proxies:',
+        '  - name: proxy-us',
+        '    password: LEAK1#LEAK2',
+        '    obfs-password: LEAK3',
+        '    psk: LEAK4,LEAK5 # shared key',
+        '    X-Api-Key: LEAK6',
+        "    token: 'LEAK7#LEAK8'",
+        '    port: 443',
+        '  - {name: proxy-eu, password: LEAK9, port: 8443}',
+        '  - auth: noauth',
+        'rules:',
+        '  - DOMAIN-SUFFIX,example.org,proxy-us',
+    ].join('\n');
+    for (const mode of modes) {
+        const out = new Privacy(mode).apply({ template: yaml }).template;
+        assert.ok(!/LEAK\d/.test(out), out);
+        for (const kept of ['name: proxy-us', '# shared key', 'port: 443', 'name: proxy-eu', 'port: 8443}', 'auth: noauth', 'DOMAIN-SUFFIX,example.org,proxy-us'])
+            assert.ok(out.includes(kept), `${kept}: ${out}`);
+    }
+});
