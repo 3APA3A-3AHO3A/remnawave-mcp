@@ -2,7 +2,9 @@
 # Когда в main появляется версия, для которой ещё нет тега, workflow сам собирает проект,
 # прогоняет тесты, создаёт тег vX.Y.Z и релиз с текстом раздела «## X.Y.Z» из CHANGELOG.md,
 # прикладывает файлы расширения под каждую версию панели 3.x и публикует Docker-образы.
-# Сбой на любом шаге: исправить и запустить снова (Re-run failed jobs или Run workflow).
+# Сбой до создания тега: исправить и запустить снова (Re-run failed jobs или Run workflow).
+# Тег уже есть, а Docker-образ не опубликовался: Re-run failed jobs или Run workflow,
+# выбрав вместо main тег vX.Y.Z (запуск из main версию с тегом пропускает).
 # Вручную тоже можно: релиз на сайте (Releases → Draft a new release) или git push тега vX.Y.Z.
 # Написанный на сайте текст не трогается; пустой заполняется из CHANGELOG.md.
 name: Release
@@ -43,19 +45,24 @@ jobs:
           PUSHED: ${{ github.event.release.tag_name || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
           V=$(jq -r .version package.json)
-          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Неожиданная версия в package.json: $V"; exit 1; }
+          TAG="${PUSHED:-v$V}"
           NEW=true
           if [ -n "$PUSHED" ]; then
-            [ "$PUSHED" = "v$V" ] || { echo "::error::Тег $PUSHED, а в package.json $V — поправьте версию"; exit 1; }
+            [ "${PUSHED#v}" = "$V" ] || { echo "::error::Тег $PUSHED, а в package.json $V — поправьте версию"; exit 1; }
           elif [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "Версии выпускаются только из main"; NEW=false
           else
+            [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Неожиданная версия в package.json: $V"; exit 1; }
             # тег уже есть — версия выпущена (или её выпускает запуск по этому тегу)
             TAGS=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$V" --jq '.[].ref')
-            if grep -qxF "refs/tags/v$V" <<< "$TAGS"; then NEW=false; fi
+            if grep -qxF "refs/tags/v$V" <<< "$TAGS"; then
+              NEW=false
+            elif [ -z "$(awk -v v="$V" '$0 ~ "^## "v" " {f=1; next} /^## / && f {exit} f' CHANGELOG.md | tr -d '[:space:]')" ]; then
+              echo "::error::В CHANGELOG.md нет раздела «## $V — …»"; exit 1
+            fi
           fi
           echo "Версия $V, выпускать: $NEW"
-          echo "tag=v$V" >> "$GITHUB_OUTPUT"; echo "new=$NEW" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"; echo "new=$NEW" >> "$GITHUB_OUTPUT"
 
   release:
     needs: version
@@ -83,9 +90,6 @@ jobs:
       - name: Текст из CHANGELOG
         run: |
           awk -v v="${TAG#v}" '$0 ~ "^## "v" " {f=1; next} /^## / && f {exit} f' CHANGELOG.md > notes.md
-          if [ "$GITHUB_REF_TYPE" = branch ] && [ -z "$(tr -d '[:space:]' < notes.md)" ]; then
-            echo "::error::В CHANGELOG.md нет раздела «## ${TAG#v} — …»"; exit 1
-          fi
           # версии панели и имя образа берутся из проекта, а не вписаны руками
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
           T=$(node scripts/build-mcpb.mjs --print-targets)
@@ -103,6 +107,9 @@ jobs:
 
       - name: Создать релиз или приложить файлы к существующему
         run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)" = true ]; then
+            echo "::error::На сайте есть черновик релиза $TAG: опубликуйте его или удалите и запустите снова"; exit 1
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/*.mcpb --clobber
             BODY=$(gh release view "$TAG" --json body --jq .body)
