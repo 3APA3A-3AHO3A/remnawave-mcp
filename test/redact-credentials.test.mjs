@@ -137,6 +137,9 @@ test('masked config text stays valid: exact output', () => {
         ['- {name: x,\n   password: ab#cd, uuid: z}', '- {name: x,\n   password: [hidden], uuid: [hidden]}'],
         ['h: {Cookie: a=b;c#d, Host: h}', 'h: {Cookie: [hidden], Host: h}'],
         ['a: 1\nX-Api-Key: [K1, K2]\nset-cookie: K3', 'a: 1\nX-Api-Key: ["[hidden]"]\nset-cookie: [hidden]'],
+        ['a: 1\nprivate-key: [X]\nuuid: ["X", Y]\npsk: [X', 'a: 1\nprivate-key: ["[hidden]"]\nuuid: ["[hidden]"]\npsk: ["[hidden]"]'],
+        ['a: 1\npassword: [\n  X,\n  Y\n]\nb: [1, 2]', 'a: 1\npassword: ["[hidden]"]\nb: [1, 2]'],
+        ['a: 1\nAuthorization: ["Basic A", "b]c"]\nb: 2', 'a: 1\nAuthorization: ["[hidden]"]\nb: 2'],
     ];
     for (const [text, expected] of cases) {
         const p = new Privacy('basic');
@@ -146,7 +149,8 @@ test('masked config text stays valid: exact output', () => {
 });
 
 test('masking long config text takes linear time', () => {
-    for (const text of ['a: 1\npassword:' + ' '.repeat(200000), 'a: 1\n' + 'password: '.repeat(30000), '{a: 1, password: ' + 'x# '.repeat(60000)]) {
+    for (const text of ['a: 1\npassword:' + ' '.repeat(200000), 'a: 1\n' + 'password: '.repeat(30000), '{a: 1, password: ' + 'x# '.repeat(60000),
+        'a: 1\n' + 'password: [a '.repeat(20000), 'a: 1\n' + 'password: ["a '.repeat(20000), 'a: 1\n' + "password: ['a, ".repeat(20001), 'a: 1\npassword: [' + '"a" '.repeat(60000) + '[']) {
         const t = Date.now();
         new Privacy('basic').apply({ t: text });
         assert.ok(Date.now() - t < 1000, `${text.slice(0, 20)}: ${Date.now() - t} ms`);

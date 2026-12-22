@@ -52,9 +52,11 @@ const TEXT_SECRET_RE = new RegExp(
     `(^|[\\s{,])(["']?)(${TEXT_SECRET_KEYS})\\2(\\s*:\\s*)(?![{\\[\\s])("[^"\\n]*"|'[^'\\n]*'|(?:[^,}\\]\\n#]|(?<=\\S)#)+(?<=\\S))`,
     'gim',
 );
-/** a list of credentials on one line: "Authorization: [a, b]" */
-const TEXT_SECRET_LIST_RE =
-    /(^|[\s{,])(["']?)((?:obfs[-_]?)?passw(?:or)?d|token|secret|short[-_]?id|(?:proxy-)?authorization|(?:x-)?api[-_]?key|(?:set-)?cookie)\2(\s*:\s*)\[(?!"?\[?hidden\])[^\]\n]+\]/gim;
+/** a list of credentials: "Authorization: [a, b]", also over several lines or cut off at the end of the text */
+const TEXT_SECRET_LIST_RE = new RegExp(
+    `(^|[\\s{,])(["']?)(${TEXT_SECRET_KEYS})\\2(\\s*:\\s*)\\[(?!"?\\[?hidden\\])(?:[^\\[\\]"']|"[^"\\n]*"|'[^'\\n]*')+(?:\\]|(?![\\s\\S]))`,
+    'gim',
+);
 /** a plain YAML scalar on its own line: there "," "]" and "#" (without a space before it) are part of the value */
 const YAML_LINE_SECRET_RE = new RegExp(`^([ \\t]*(?:-[ \\t]+)*)(${TEXT_SECRET_KEYS})(:[ \\t]+)(?![{\\["'&*|>])(\\S(?:[^\\n]*?\\S)??)(?=[ \\t]+#|[ \\t\\r]*$)`, 'gim');
 /** the line is a part of a flow mapping ("password: a, uuid: b" or "password: a}") — left to TEXT_SECRET_RE */
