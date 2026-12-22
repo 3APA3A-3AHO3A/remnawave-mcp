@@ -1,3 +1,4 @@
+import { PartError } from './redact.js';
 import * as contract from '@remnawave/backend-contract';
 import type { RemnawaveClient } from './client.js';
 import { seg } from './validate.js';
@@ -57,7 +58,7 @@ async function settle<T extends Record<string, Promise<unknown>>>(parts: T) {
     const res = await Promise.allSettled(Object.values(parts));
     const out: Record<string, unknown> = {};
     res.forEach((r, i) => {
-        out[keys[i]] = r.status === 'fulfilled' ? r.value : { error: (r.reason as Error)?.message ?? String(r.reason) };
+        out[keys[i]] = r.status === 'fulfilled' ? r.value : new PartError((r.reason as Error)?.message ?? String(r.reason));
     });
     return out as { [K in keyof T]: unknown };
 }

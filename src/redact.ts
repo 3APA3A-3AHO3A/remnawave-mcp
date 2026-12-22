@@ -46,16 +46,19 @@ const ACCOUNT_SECRET_KEYS = ['password', 'pass', 'passwd', 'auth-str', 'auth_str
 const PEM_PRIVATE_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 /** key names of credentials in config text */
 const TEXT_SECRET_KEYS =
-    '(?:obfs[-_]?)?passw(?:or)?d|pass|username|user|login|uuid|private[-_]?key|secret[-_]?key|pre[-_]?shared[-_]?key|psk|auth[-_]?str|auth|token|secret|short[-_]?id|(?:proxy-)?authorization|(?:x-)?api[-_]?key|cookie';
+    '(?:obfs[-_]?)?passw(?:or)?d|pass|username|user|login|uuid|private[-_]?key|secret[-_]?key|pre[-_]?shared[-_]?key|psk|auth[-_]?str|auth|token|secret|short[-_]?id|(?:proxy-)?authorization|(?:x-)?api[-_]?key|(?:set-)?cookie';
 /** "key: value" / "\"key\": value" in config text (YAML, JSON, flow mappings like "{name: x, password: y}") */
 const TEXT_SECRET_RE = new RegExp(
-    `(^|[\\s{,])(["']?)(${TEXT_SECRET_KEYS})\\2(\\s*:\\s*)(?![{\\[])("[^"\\n]*"|'[^'\\n]*'|[^,}\\]\\n#]*[^,}\\]\\n#\\s])`,
+    `(^|[\\s{,])(["']?)(${TEXT_SECRET_KEYS})\\2(\\s*:\\s*)(?![{\\[\\s])("[^"\\n]*"|'[^'\\n]*'|(?:[^,}\\]\\n#]|(?<=\\S)#)+(?<=\\S))`,
     'gim',
 );
+/** a list of credentials on one line: "Authorization: [a, b]" */
+const TEXT_SECRET_LIST_RE =
+    /(^|[\s{,])(["']?)((?:obfs[-_]?)?passw(?:or)?d|token|secret|short[-_]?id|(?:proxy-)?authorization|(?:x-)?api[-_]?key|(?:set-)?cookie)\2(\s*:\s*)\[(?!"?\[?hidden\])[^\]\n]+\]/gim;
 /** a plain YAML scalar on its own line: there "," "]" and "#" (without a space before it) are part of the value */
 const YAML_LINE_SECRET_RE = new RegExp(`^([ \\t]*(?:-[ \\t]+)*)(${TEXT_SECRET_KEYS})(:[ \\t]+)(?![{\\["'&*|>])(\\S(?:[^\\n]*?\\S)??)(?=[ \\t]+#|[ \\t\\r]*$)`, 'gim');
 /** the line is a part of a flow mapping ("password: a, uuid: b" or "password: a}") — left to TEXT_SECRET_RE */
-const FLOW_TAIL_RE = /,\s*["']?[\w-]+["']?\s*:|[,}\]]$/;
+const FLOW_TAIL_RE = /,\s*["']?[\w-]+["']?\s*:\s|[,}\]]$/;
 /** Hysteria "auth" is a credential; SOCKS inbounds use the same key for the mode name (noauth / password) */
 const AUTH_MODES = new Set(['noauth', 'password']);
 /** an object with one of these keys is a proxy account (outbound settings, vnext user) — its "id" is a credential */
@@ -116,7 +119,7 @@ export function maskConfigText(text: string): string {
     const lines = text.replace(YAML_LINE_SECRET_RE, (m, pre: string, key: string, sep: string, val: string) =>
         val === MASK || FLOW_TAIL_RE.test(val) || (/^auth$/i.test(key) && AUTH_MODES.has(val)) ? m : `${pre}${key}${sep}${MASK}`,
     );
-    return lines.replace(TEXT_SECRET_RE, (m, pre: string, q: string, key: string, sep: string, val: string) => {
+    return lines.replace(TEXT_SECRET_LIST_RE, `$1$2$3$2$4["${MASK}"]`).replace(TEXT_SECRET_RE, (m, pre: string, q: string, key: string, sep: string, val: string) => {
         const bare = val.replace(/^["']|["']$/g, '');
         if (bare === '' || bare === MASK || (/^auth$/i.test(key) && AUTH_MODES.has(bare))) return m;
         const quote = val.startsWith('"') ? '"' : val.startsWith("'") ? "'" : '';
@@ -154,6 +157,11 @@ export function containsMasked(value: unknown): boolean {
 }
 
 const looksLikeConfigText = (s: string) => s.length > 8 && (s.includes('\n') || /^\s*[[{]/.test(s) || /\{[^}]*:/.test(s));
+
+/** Failed part of a combined report: its text follows the rules for error messages (a config may have its own "error" key). */
+export class PartError {
+    constructor(readonly error: string) {}
+}
 
 export class Privacy {
     private salt: Buffer;
@@ -237,8 +245,7 @@ export class Privacy {
         // test_srr_matcher echoes the headers of our own request to the panel (reverse-proxy keys, cookies): names only
         if (key === 'inputHeaders' && value && typeof value === 'object' && !Array.isArray(value))
             return Object.fromEntries(Object.keys(value).map((k) => [k, MASK]));
-        // error text of one part of a combined report — the same rules as for a failed call
-        if (key === 'error' && typeof value === 'string') return this.text(value);
+        if (value instanceof PartError) return { error: this.text(value.error) };
         if (strict && key) {
             if (IP_FIELDS.has(key)) return this.pseudoIp(value);
             if (key in PII_FIELDS) return this.pseudo(PII_FIELDS[key], value);
@@ -304,25 +311,21 @@ export class Privacy {
 
     /**
      * An answer may echo the arguments in fields that are normally shown as is (a rule condition, a free-form text).
-     * Real values that restore() put into this call go back to their pseudonyms.
+     * A value equal to what restore() put into this call is shown the way it was sent. Only whole values are compared:
+     * replacing inside a text would distort addresses and names that merely contain the same characters.
      */
     hideRestored(value: unknown, args: unknown): unknown {
-        const used = new Map<string, string>();
-        if (this.mode === 'strict')
-            eachText(args, (s) => {
-                for (const t of s.match(PSEUDONYM_RE) ?? []) if (this.reverse.has(t)) used.set(String(this.reverse.get(t)), t);
-            });
-        if (!used.size) return value;
-        const pairs = [...used].sort((a, b) => b[0].length - a[0].length);
+        if (this.mode !== 'strict') return value;
+        const sent = new Map<string, string>();
+        eachText(args, (s) => {
+            const restored = this.restoreText(s);
+            if (restored === s) return;
+            for (const t of s.match(PSEUDONYM_RE) ?? []) if (this.reverse.has(t)) sent.set(String(this.reverse.get(t)), t);
+            sent.set(restored, s);
+        });
+        if (!sent.size) return value;
         const hide = (v: unknown): unknown => {
-            if (typeof v === 'string') {
-                // a short value is replaced only as a whole: inside other words it would garble them
-                for (const [real, token] of pairs) {
-                    if (v === real) return token;
-                    if (real.length >= 4) v = (v as string).split(real).join(token);
-                }
-                return v;
-            }
+            if (typeof v === 'string') return sent.get(v) ?? v;
             if (Array.isArray(v)) return v.map(hide);
             if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, hide(x)]));
             return v;

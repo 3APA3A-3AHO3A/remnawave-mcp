@@ -127,3 +127,28 @@ test('YAML scalars with "#" or "," inside, obfs-password and API keys are hidden
             assert.ok(out.includes(kept), `${kept}: ${out}`);
     }
 });
+
+test('masked config text stays valid: exact output', () => {
+    const cases = [
+        ['a: 1\npassword: secret\nb: 2', 'a: 1\npassword: [hidden]\nb: 2'],
+        ['a: 1\n- uuid: secret # note', 'a: 1\n- uuid: [hidden] # note'],
+        ['a: 1\npassword: abc,def:ghi', 'a: 1\npassword: [hidden]'],
+        ['- {name: x, password: ab#cd, port: 1}', '- {name: x, password: [hidden], port: 1}'],
+        ['- {name: x,\n   password: ab#cd, uuid: z}', '- {name: x,\n   password: [hidden], uuid: [hidden]}'],
+        ['h: {Cookie: a=b;c#d, Host: h}', 'h: {Cookie: [hidden], Host: h}'],
+        ['a: 1\nX-Api-Key: [K1, K2]\nset-cookie: K3', 'a: 1\nX-Api-Key: ["[hidden]"]\nset-cookie: [hidden]'],
+    ];
+    for (const [text, expected] of cases) {
+        const p = new Privacy('basic');
+        assert.equal(p.apply({ t: text }).t, expected);
+        assert.equal(p.apply({ t: expected }).t, expected, 'masking twice changes nothing');
+    }
+});
+
+test('masking long config text takes linear time', () => {
+    for (const text of ['a: 1\npassword:' + ' '.repeat(200000), 'a: 1\n' + 'password: '.repeat(30000), '{a: 1, password: ' + 'x# '.repeat(60000)]) {
+        const t = Date.now();
+        new Privacy('basic').apply({ t: text });
+        assert.ok(Date.now() - t < 1000, `${text.slice(0, 20)}: ${Date.now() - t} ms`);
+    }
+});

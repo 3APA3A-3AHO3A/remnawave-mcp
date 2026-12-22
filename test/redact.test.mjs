@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Privacy } from '../dist/redact.js';
+import { PartError, Privacy } from '../dist/redact.js';
 import { SECRETS, PII, user, configProfile, snippets, template, history, assertNoLeak } from './helpers.mjs';
 
 const all = (o) => Object.values(o);
@@ -264,8 +264,13 @@ test('strict: user metadata is pseudonymized as a whole and restored locally', (
 });
 
 test('error texts inside a combined report are scrubbed like a failed call', () => {
-    const out = new Privacy('strict').apply({ devices: { error: `no access for ${PII.ip} (${PII.email})` } });
+    const out = new Privacy('strict').apply({ devices: new PartError(`no access for ${PII.ip} (${PII.email})`) });
     assertNoLeak(assert, JSON.stringify(out), [PII.ip, PII.email]);
+    assert.match(out.devices.error, /^no access for ip~/);
+    // an Xray config has its own "error" key: a path, not an error text
+    const p = new Privacy('strict');
+    p.apply({ username: 'xray' });
+    assert.equal(p.apply({ log: { error: '/var/log/xray/error.log' } }).log.error, '/var/log/xray/error.log');
 });
 
 test('Telegram IDs allowed to sign in and UUID device ids in user agents become pseudonyms', () => {
@@ -273,4 +278,13 @@ test('Telegram IDs allowed to sign in and UUID device ids in user agents become 
     const out = p.apply({ telegram: { allowedIds: ['987654321'] }, userAgent: 'App/1.0/01234567-89ab-4cde-8f01-23456789abcd' });
     assert.match(out.telegram.allowedIds[0], /^tg~/);
     assert.match(out.userAgent, /^App\/1\.0\/hwid~[0-9a-f]{6}$/);
+});
+
+test('values restored from pseudonyms are hidden in the echo only as a whole', () => {
+    const p = new Privacy('strict');
+    const ip = p.apply({ ip: '10.0.0.1' }).ip;
+    const user = p.apply({ username: 'test' }).username;
+    const args = { rule: { source: [ip] }, note: `for ${user}` };
+    const echo = { source: ['10.0.0.1', '210.0.0.1', '10.0.0.15'], tag: 'latest-tests', note: 'for test', name: 'test' };
+    assert.deepEqual(p.hideRestored(echo, args), { ...echo, source: [ip, '210.0.0.1', '10.0.0.15'], note: `for ${user}`, name: user });
 });
