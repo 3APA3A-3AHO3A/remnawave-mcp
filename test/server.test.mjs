@@ -52,6 +52,9 @@ function mockClient(log, panelVersion = '3.4.4') {
             if (path === '/api/connections/geocheck/j1') return { isCompleted: true, isFailed: false, result: { success: true, nodeUuid: 'n1', image: { data: 'x' }, rawReport: { ip: '5.6.7.8' } } };
             if (path.startsWith('/api/connections/geocheck/22222222-2222-4222-8222-222222222222')) return { jobId: 'j2' };
             if (path === '/api/connections/geocheck/j2') return { isCompleted: true, isFailed: false, result: { success: true, nodeUuid: 'n2', image: 'x', rawReport: geoReport() } };
+            if (path === '/api/metadata/user/5') return { metadata: { phone: '+79990001122', vip: true } };
+            if (path === '/api/system/testers/srr-matcher')
+                return { matched: true, responseType: 'BLOCK', matchedRule: body.responseRules.rules[0], inputHeaders: { 'x-api-key': SECRETS.secretKey }, outputHeaders: {} };
             if (method === 'DELETE') return null; // the panel answers deletes with an empty body
             return { path };
         },
@@ -598,4 +601,25 @@ test('several panels: output arguments (field, char_offset, max_chars) work and 
     assert.ok(!next.isError, next.text);
     for (const log of Object.values(logs))
         assert.ok(log.every((l) => !['field', 'char_offset', 'max_chars'].some((k) => k in (l.query ?? {}))));
+});
+
+test('strict: user metadata and values restored from pseudonyms are not echoed', async () => {
+    const { call, log } = await connect();
+    const meta = await call('get_user_metadata', { userId: 5 });
+    assert.ok(!meta.isError, meta.text);
+    assert.ok(!meta.text.includes('79990001122') && /note~/.test(meta.text) && meta.text.includes('"vip":true'), meta.text);
+
+    const token = (await call('get_user_by_id', { userId: 5 })).text.match(/user~[0-9a-f]+/)[0];
+    const responseRules = {
+        version: '1',
+        rules: [{ name: 'r', enabled: true, operator: 'AND', conditions: [{ headerName: 'x-user', operator: 'CONTAINS', value: token, caseSensitive: false }], responseType: 'BLOCK' }],
+    };
+    const srr = await call('test_srr_matcher', { body: { responseRules } });
+    assert.ok(!srr.isError, srr.text);
+    assert.equal(log.at(-1).body.responseRules.rules[0].conditions[0].value, PII.username, 'the panel gets the real value');
+    assertNoLeak(assert, srr.text, [PII.username, SECRETS.secretKey]);
+    assert.ok(srr.text.includes(token) && srr.text.includes('x-api-key'), srr.text);
+
+    const bad = await call('get_user_by_id', { userId: 5, field: token });
+    assert.ok(bad.isError && !bad.text.includes(PII.username) && bad.text.includes(token), bad.text);
 });

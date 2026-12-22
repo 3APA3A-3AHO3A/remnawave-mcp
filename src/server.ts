@@ -10,13 +10,16 @@ import { RemnawaveClient } from './client.js';
 import type { ApiTool } from './registry.js';
 import type { ExtraTool } from './extras.js';
 import { Privacy, containsMasked, unknownPseudonyms } from './redact.js';
-import { render } from './format.js';
+import { decodeEncoded, render } from './format.js';
 import { Cooldown, capPageSize } from './limits.js';
 import { buildPrompts } from './prompts.js';
 import { VersionCheck } from './version.js';
 import { VIEWS } from './views.js';
 import { writeHint } from './hints.js';
 import { checkPorts, rejectUnknownArgs, rejectUnknownBodyKeys, validateArgs } from './validate.js';
+
+/** free-form data about a client */
+const USER_METADATA = new Set(['get_user_metadata', 'upsert_user_metadata']);
 
 export function selectTools(all: ApiTool[], cfg: Config) {
     return all.filter(
@@ -301,27 +304,24 @@ export function createServer(opts: {
                 );
                 return { content: [{ type: 'text', text: render({ panels: list, mcpContract: opts.contractVersion, mcpServer: opts.serverVersion }, { max: cfg.maxResponseChars, compact: cfg.compact }) }] };
             }
-            const restored = privacy.restore(req.params.arguments ?? {}) as Record<string, unknown>;
+            // output arguments and the panel name are ours: they are echoed in answers and errors, so pseudonyms stay as they are
+            const { rest: noOutput, out: output } = outputArgs(req.params.arguments ?? {});
+            const { panel: wanted, ...others } = noOutput;
+            const restored = privacy.restore(multi ? others : noOutput) as Record<string, unknown>;
             const left = unknownPseudonyms(restored);
             if (left.length)
                 throw new Error(
                     `Unknown pseudonym(s): ${left.join(', ')}. They are not real values (probably from an earlier session or another privacy mode) ` +
                         'and would be sent to the panel as is. Read the data again and use the values from the new answer.',
                 );
-            const { rest: noOutput, out: output } = outputArgs(restored);
-            let rest = noOutput;
-            if (multi) {
-                const { panel: wanted, ...others } = noOutput;
-                panel = pickPanel(wanted);
-                rest = others;
-            } else panel = panels[0];
+            panel = multi ? pickPanel(wanted) : panels[0];
             const { client, versions } = panel;
-            const args = capPageSize(rest, cfg.maxPageSize);
+            const args = capPageSize(restored, cfg.maxPageSize);
             let data: unknown;
-            let filter = privacy;
+            let filter = (d: unknown) => privacy.apply(d);
             const extra = extraByName.get(name);
             if (extra) {
-                if (extra.userData === false) filter = nodePrivacy;
+                if (extra.userData === false) filter = (d) => nodePrivacy.apply(d);
                 const checked = validateArgs(extra.inputSchema, args);
                 const run = () => extra.run(client, checked);
                 data = extra.cooldown
@@ -339,6 +339,7 @@ export function createServer(opts: {
                         'The request contains "[hidden]" — a masked value from an earlier answer. Sending it would overwrite the real secret in the panel. ' +
                             'Leave that field out or ask the user for the real value.',
                     );
+                if (USER_METADATA.has(name)) filter = (d) => privacy.applyUserMetadata(d);
                 const { full, ...apiArgs } = args;
                 data = await callApi(client, t, VIEWS[name] ? apiArgs : args);
                 if (VIEWS[name] && full !== true) data = VIEWS[name](data);
@@ -351,7 +352,8 @@ export function createServer(opts: {
                     versions: { ...(multi ? { panelName: panel.name } : {}), panel: v.panel, mcpContract: v.contract, mcpServer: v.server },
                     ...(data as object),
                 };
-            let text = render(filter.apply(data), { max: cfg.maxResponseChars, compact: cfg.compact, ...output });
+            const shown = privacy.hideRestored(decodeEncoded(filter(data)), req.params.arguments);
+            let text = render(shown, { max: cfg.maxResponseChars, compact: cfg.compact, ...output });
             const w = warning(v, panel);
             if (w) text = `${w}\n${text}`;
             return { content: [{ type: 'text', text: label() + text }] };
