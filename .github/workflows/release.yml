@@ -1,15 +1,21 @@
-# Два способа выпустить релиз — оба работают:
-#  1) на сайте: Releases → Draft a new release → тег vX.Y.Z → текст → Publish;
-#  2) из консоли: git tag vX.Y.Z && git push origin vX.Y.Z (текст возьмётся из CHANGELOG.md).
-# В обоих случаях workflow собирает проект, прогоняет тесты и прикладывает к релизу
-# файлы расширения под каждую версию панели 3.x. Написанный на сайте текст не трогается;
-# если текст пустой — подставляется раздел из CHANGELOG.md и инструкция по установке.
+# Выпуск версии. Версия записана в package.json.
+# Когда в main появляется версия, для которой ещё нет тега, workflow сам собирает проект,
+# прогоняет тесты, создаёт тег vX.Y.Z и релиз с текстом раздела «## X.Y.Z» из CHANGELOG.md,
+# прикладывает файлы расширения под каждую версию панели 3.x и публикует Docker-образы.
+# Сбой до создания тега: исправить и запустить снова (Re-run failed jobs или Run workflow).
+# Тег уже есть, а Docker-образ не опубликовался: Re-run failed jobs или Run workflow,
+# выбрав вместо main тег vX.Y.Z (запуск из main версию с тегом пропускает).
+# Вручную тоже можно: релиз на сайте (Releases → Draft a new release) или git push тега vX.Y.Z.
+# Написанный на сайте текст не трогается; пустой заполняется из CHANGELOG.md.
 name: Release
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths: [package.json]   # для тегов GitHub этот фильтр не применяет
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -21,15 +27,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || github.sha }}
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # тег, если его создал человек; для main пусто
+          PUSHED: ${{ github.event.release.tag_name || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          V=$(jq -r .version package.json)
+          TAG="${PUSHED:-v$V}"
+          NEW=true
+          if [ -n "$PUSHED" ]; then
+            [ "${PUSHED#v}" = "$V" ] || { echo "::error::Тег $PUSHED, а в package.json $V — поправьте версию"; exit 1; }
+          elif [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Версии выпускаются только из main"; NEW=false
+          else
+            [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Неожиданная версия в package.json: $V"; exit 1; }
+            # тег уже есть — версия выпущена (или её выпускает запуск по этому тегу)
+            TAGS=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$V" --jq '.[].ref')
+            if grep -qxF "refs/tags/v$V" <<< "$TAGS"; then
+              NEW=false
+            elif [ -z "$(awk -v v="$V" '$0 ~ "^## "v" " {f=1; next} /^## / && f {exit} f' CHANGELOG.md | tr -d '[:space:]')" ]; then
+              echo "::error::В CHANGELOG.md нет раздела «## $V — …»"; exit 1
+            fi
+          fi
+          echo "Версия $V, выпускать: $NEW"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"; echo "new=$NEW" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ github.event.release.tag_name || github.ref_name }}
+      TAG: ${{ needs.version.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name || github.ref }}
+          ref: ${{ github.event.release.tag_name || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -38,11 +83,6 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npm test
-
-      - name: Версия тега = версия в package.json
-        run: |
-          PKG=$(node -p "require('./package.json').version")
-          if [ "${TAG#v}" != "$PKG" ]; then echo "Тег $TAG, а в package.json $PKG — поправьте версию"; exit 1; fi
 
       # по файлу на каждую версию панели 3.x: remnawave-3.0.mcpb … remnawave-3.4.mcpb
       - run: npm run pack:mcpb -- --all
@@ -67,23 +107,28 @@ jobs:
 
       - name: Создать релиз или приложить файлы к существующему
         run: |
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)" = true ]; then
+            echo "::error::На сайте есть черновик релиза $TAG: опубликуйте его или удалите и запустите снова"; exit 1
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" build/*.mcpb --clobber
             BODY=$(gh release view "$TAG" --json body --jq .body)
             if [ -z "$(echo "$BODY" | tr -d '[:space:]')" ]; then gh release edit "$TAG" --notes-file notes.md; fi
           else
-            gh release create "$TAG" build/*.mcpb --title "$TAG" --notes-file notes.md
+            gh release create "$TAG" build/*.mcpb --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
           fi
 
   # Docker-образы для Claude Code на сервере: по образу на версию панели 3.x, amd64 + arm64
   docker-targets:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.t.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name || github.ref }}
+          ref: ${{ github.event.release.tag_name || github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -91,7 +136,7 @@ jobs:
         run: echo "matrix=$(node scripts/build-mcpb.mjs --print-targets)" >> "$GITHUB_OUTPUT"
 
   docker:
-    needs: [release, docker-targets]
+    needs: [version, release, docker-targets]
     runs-on: ubuntu-latest
     strategy:
       # сбой одной версии не отменяет сборку остальных
@@ -99,11 +144,11 @@ jobs:
       matrix:
         target: ${{ fromJson(needs.docker-targets.outputs.matrix) }}
     env:
-      TAG: ${{ github.event.release.tag_name || github.ref_name }}
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name || github.ref }}
+          ref: ${{ github.event.release.tag_name || github.sha }}
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # ghcr.io иногда не отвечает (Client.Timeout при получении токена) — до 5 попыток с паузой
