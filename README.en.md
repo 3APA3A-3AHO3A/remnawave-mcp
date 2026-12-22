@@ -475,7 +475,7 @@ Avoid these modes unless necessary, use HTTPS and least-privilege panel tokens.
 One server can work with several Remnawave panels at once. The number of tools stays the same as with one panel — each tool gets a required `panel` argument limited to the names of your panels:
 
 - the assistant picks the panel from your question ("on panel second"); if unsure, it asks or checks every panel and labels the results;
-- every answer starts with a `[panel: name]` line, and the `list_panels` tool shows the connected panels and their versions;
+- every answer starts with a `[panel: name]` line, and the `list_panels` tool shows the connected panels, their versions and the version of this server (`mcpServer`);
 - user IDs and node/host UUIDs belong to one panel — a request never goes to the wrong panel, and without `panel` it is not sent at all;
 - version check, GeoCheck repeat limit and errors are per panel; one unreachable panel does not block the others;
 - client pseudonyms are shared: an equal pseudonym means an equal value, even across panels (e.g. the same e-mail in both).
@@ -601,7 +601,9 @@ Also:
 $env:REMNAWAVE_BASE_URL="https://panel.example.com"; $env:REMNAWAVE_API_TOKEN="YOUR_TOKEN"; node dist/index.js
 ```
 
-A line like `remnawave-mcp 1.6.5: 91 tools, read-only, privacy strict, https://panel.example.com` (with several panels — `… 2 panels: main (https://…), second (https://…)`) means the server starts (it then waits for a client — stop it with `Ctrl+C`). An error instead — look it up in the table.
+A line like `remnawave-mcp 1.6.6: 91 tools, read-only, privacy strict, https://panel.example.com` (with several panels — `… 2 panels: main (https://…), second (https://…)`) means the server starts (it then waits for a client — stop it with `Ctrl+C`). An error instead — look it up in the table.
+
+**Which version is installed.** In Claude Desktop — in the caption of the first field of the extension settings (since 1.6.6); in any client — ask the assistant: `panel_overview` returns it (`mcpServer`).
 
 | Symptom | Fix |
 |---|---|

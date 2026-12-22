@@ -388,6 +388,7 @@ test('several panels: version warning only for the panel with another version, l
     const list = JSON.parse((await call('list_panels')).text);
     assert.deepEqual(list.panels.map((p) => [p.name, p.panelVersion]), [['main', CONTRACT], ['second', '3.2.3']]);
     assert.ok(list.panels[1].warning && !list.panels[0].warning);
+    assert.ok(list.mcpServer, 'the version of this server is shown');
 });
 
 test('several panels: pseudonyms still resolve, prompts get a panel argument', async () => {
