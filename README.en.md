@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">🚀 Quick start</a> &nbsp;·&nbsp; <a href="#documentation">📘 Documentation</a> &nbsp;·&nbsp; <a href="docs/en/troubleshooting.md">🩺 Troubleshooting</a> &nbsp;·&nbsp; <a href="README.md">🇷🇺 Русский</a>
+  <a href="#quick-start">🚀 Quick start</a> &nbsp;·&nbsp; <a href="https://rw-tools.gitbook.io/remnawave-mcp/en/">📘 Documentation</a> &nbsp;·&nbsp; <a href="docs/en/troubleshooting.md">🩺 Troubleshooting</a> &nbsp;·&nbsp; <a href="README.md">🇷🇺 Русский</a>
 </p>
 
 MCP server for the [Remnawave](https://github.com/remnawave) 3.x panel. Connect it to Claude, Cursor, VS Code or another AI assistant and ask about your panel in plain language: who is online, which nodes are down, whose subscription is about to expire.
@@ -51,6 +51,8 @@ claude mcp add remnawave --scope user \
 To check it, ask in the chat: "Give me a panel summary".
 
 ## Documentation
+
+Easier to read on the site, with a menu and search: **[rw-tools.gitbook.io/remnawave-mcp/en](https://rw-tools.gitbook.io/remnawave-mcp/en/)**. The same pages in the repository:
 
 | Page | What it covers |
 |---|---|

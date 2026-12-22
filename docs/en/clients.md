@@ -36,7 +36,7 @@ Open your client:
 
 The token is stored in the Windows/macOS keychain, not as plain text. To update, download the new `.mcpb` and open it the same way. An extension connects **up to three** panels; for more than three, or a second/third panel behind Caddy or Cloudflare Access, set it up manually as below.
 
-**Manually** (server [from source](install.md#option-1--from-source-nodejs) or Docker): **Claude → Settings → Developer → Edit Config**. Fully quit Claude (tray → Quit), then add this right after the first `{` in `claude_desktop_config.json`:
+**Manually** (server [from source](install.md) or Docker): **Claude → Settings → Developer → Edit Config**. Fully quit Claude (tray → Quit), then add this right after the first `{` in `claude_desktop_config.json`:
 
 ```json
   "mcpServers": {

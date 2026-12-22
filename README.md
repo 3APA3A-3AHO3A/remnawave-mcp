@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="#быстрый-старт">🚀 Быстрый старт</a> &nbsp;·&nbsp; <a href="#документация">📘 Документация</a> &nbsp;·&nbsp; <a href="docs/ru/troubleshooting.md">🩺 Если не работает</a> &nbsp;·&nbsp; <a href="README.en.md">🇬🇧 English</a>
+  <a href="#быстрый-старт">🚀 Быстрый старт</a> &nbsp;·&nbsp; <a href="https://rw-tools.gitbook.io/remnawave-mcp/">📘 Документация</a> &nbsp;·&nbsp; <a href="docs/ru/troubleshooting.md">🩺 Если не работает</a> &nbsp;·&nbsp; <a href="README.en.md">🇬🇧 English</a>
 </p>
 
 MCP-сервер для панели [Remnawave](https://github.com/remnawave) 3.x. Подключите его к Claude, Cursor, VS Code или другому ИИ-ассистенту и спрашивайте о панели обычным текстом: кто онлайн, какие ноды не отвечают, у кого заканчивается подписка.
@@ -51,6 +51,8 @@ claude mcp add remnawave --scope user \
 Для проверки спросите в чате: «Сделай сводку по панели».
 
 ## Документация
+
+Удобнее читать на сайте, там меню и поиск: **[rw-tools.gitbook.io/remnawave-mcp](https://rw-tools.gitbook.io/remnawave-mcp/)**. Те же страницы в репозитории:
 
 | Страница | О чём |
 |---|---|
