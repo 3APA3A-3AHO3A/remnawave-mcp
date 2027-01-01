@@ -12,7 +12,7 @@ import { createHmac, randomBytes } from 'node:crypto';
  *   off             — raw API responses (not recommended).
  *
  * Credentials (always hidden unless "off"): Reality private keys, node SECRET_KEY, passwords,
- * API keys, user VLESS UUID, subscription links and anything that looks like vless:// ss:// … links.
+ * API keys, VLESS Encryption server keys (inbound "decryption"), user VLESS UUID, subscription links and anything that looks like vless:// ss:// … links.
  * Also inside Xray configs (profiles, snippets, templates): the shortId of a Reality outbound, the user id of
  * VLESS/VMess outbounds (settings.id, vnext[].users[].id) and the Hysteria auth string — with these and a public
  * key anyone can connect through the cascade.
@@ -37,7 +37,7 @@ export type PrivacyMode = 'strict' | 'basic' | 'off';
 
 const MASK = '[hidden]';
 const SECRET_KEY_RE =
-    /(private[-_]?key|secret|passw(or)?d|api[-_]?key|token$|^(set-)?cookie$|^vlessUuid$|^shortId$|^short[-_]id$|^pass$|^psk$|pre[-_]?shared[-_]?key|^auth[-_]?str(ing)?$|authorization$)/i;
+    /(private[-_]?key|secret|passw(or)?d|api[-_]?key|token$|^(set-)?cookie$|^vlessUuid$|^shortId$|^short[-_]id$|^pass$|^psk$|pre[-_]?shared[-_]?key|^auth[-_]?str(ing)?$|authorization$|^decryption$)/i;
 /** login of a proxy account: Xray socks/http users[].user, flat settings.user, "login" */
 const LOGIN_KEYS = new Set(['user', 'login']);
 /** in a proxy object (has "server" — mihomo / sing-box) or next to a password these are credentials, not the panel's user */
@@ -46,7 +46,7 @@ const ACCOUNT_SECRET_KEYS = ['password', 'pass', 'passwd', 'auth-str', 'auth_str
 const PEM_PRIVATE_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 /** key names of credentials in config text */
 const TEXT_SECRET_KEYS =
-    '(?:obfs[-_]?)?passw(?:or)?d|pass|username|user|login|uuid|private[-_]?key|secret[-_]?key|pre[-_]?shared[-_]?key|psk|auth[-_]?str|auth|token|secret|short[-_]?id|(?:proxy-)?authorization|(?:x-)?api[-_]?key|(?:set-)?cookie';
+    '(?:obfs[-_]?)?passw(?:or)?d|pass|username|user|login|uuid|private[-_]?key|secret[-_]?key|pre[-_]?shared[-_]?key|psk|auth[-_]?str|auth|token|secret|short[-_]?id|(?:proxy-)?authorization|(?:x-)?api[-_]?key|(?:set-)?cookie|decryption';
 /** "key: value" / "\"key\": value" in config text (YAML, JSON, flow mappings like "{name: x, password: y}") */
 const TEXT_SECRET_RE = new RegExp(
     `(^|[\\s{,])(["']?)(${TEXT_SECRET_KEYS})\\2(\\s*:\\s*)(?![{\\[\\s])("[^"\\n]*"|'[^'\\n]*'|(?:[^,}\\]\\n#]|(?<=\\S)#)+(?<=\\S))`,
@@ -63,6 +63,9 @@ const YAML_LINE_SECRET_RE = new RegExp(`^([ \\t]*(?:-[ \\t]+)*)(${TEXT_SECRET_KE
 const FLOW_TAIL_RE = /,\s*["']?[\w-]+["']?\s*:\s|[,}\]]$/;
 /** Hysteria "auth" is a credential; SOCKS inbounds use the same key for the mode name (noauth / password) */
 const AUTH_MODES = new Set(['noauth', 'password']);
+/** values under a credential key that only name a mode: SOCKS "auth", VLESS "decryption": "none" */
+const isModeName = (key: string, value: string | number) =>
+    (/^auth$/i.test(key) && AUTH_MODES.has(String(value))) || (/^decryption$/i.test(key) && value === 'none');
 /** an object with one of these keys is a proxy account (outbound settings, vnext user) — its "id" is a credential */
 const ACCOUNT_MARKERS = ['flow', 'encryption', 'alterId'];
 /** Reality short IDs are part of the handshake auth — hide them as well */
@@ -119,11 +122,11 @@ const USER_ONLY_PSEUDO: Record<string, string> = { description: 'note' };
 /** Mask "key: value" credentials in config text (YAML / JSON / flow mappings). */
 export function maskConfigText(text: string): string {
     const lines = text.replace(YAML_LINE_SECRET_RE, (m, pre: string, key: string, sep: string, val: string) =>
-        val === MASK || FLOW_TAIL_RE.test(val) || (/^auth$/i.test(key) && AUTH_MODES.has(val)) ? m : `${pre}${key}${sep}${MASK}`,
+        val === MASK || FLOW_TAIL_RE.test(val) || isModeName(key, val) ? m : `${pre}${key}${sep}${MASK}`,
     );
     return lines.replace(TEXT_SECRET_LIST_RE, `$1$2$3$2$4["${MASK}"]`).replace(TEXT_SECRET_RE, (m, pre: string, q: string, key: string, sep: string, val: string) => {
         const bare = val.replace(/^["']|["']$/g, '');
-        if (bare === '' || bare === MASK || (/^auth$/i.test(key) && AUTH_MODES.has(bare))) return m;
+        if (bare === '' || bare === MASK || isModeName(key, bare)) return m;
         const quote = val.startsWith('"') ? '"' : val.startsWith("'") ? "'" : '';
         return `${pre}${q}${key}${q}${sep}${quote}${MASK}${quote}`;
     });
@@ -234,7 +237,7 @@ export class Privacy {
         const strict = this.mode === 'strict';
 
         if (key && SECRET_KEY_RE.test(key) && (typeof value === 'string' || typeof value === 'number')) {
-            return value === '' ? value : MASK;
+            return value === '' || isModeName(key, value) ? value : MASK;
         }
         if (key === 'auth' && typeof value === 'string' && value !== '' && !AUTH_MODES.has(value)) return MASK;
         if (key && SECRET_LIST_KEYS.has(key) && Array.isArray(value)) {
