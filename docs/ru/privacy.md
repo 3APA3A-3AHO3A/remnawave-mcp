@@ -4,7 +4,7 @@
 
 | Что | `strict` (по умолч.) | `basic` | `off` |
 |---|---|---|---|
-| Приватные ключи и shortId(s) Reality, UUID и `auth` каскадных outbound'ов в сниппетах, пароли и UUID, которые мапперы хостов подставляют в конфиг, SECRET_KEY, пароли (в т.ч. в адресах прокси нод), API-ключи и токены, логины и пароли прокси (`user`/`pass` в socks/http-аутбаундах Xray, `username`/`password` в mihomo и sing-box), UUID прокси, ключи WireGuard, заголовки `Authorization`, `X-Api-Key` и `Cookie`, приватные ключи TLS, то же внутри конфигов в виде текста (JSON-строки, YAML и `encodedTemplateYaml` шаблонов подписок), тексты ошибок | скрыто | скрыто | видно |
+| Приватные ключи и shortId(s) Reality, UUID и `auth` каскадных outbound'ов в сниппетах, пароли и UUID, которые мапперы хостов подставляют в конфиг, SECRET_KEY, серверные ключи VLESS Encryption (`decryption` инбаунда), пароли (в т.ч. в адресах прокси нод), API-ключи и токены, логины и пароли прокси (`user`/`pass` в socks/http-аутбаундах Xray, `username`/`password` в mihomo и sing-box), UUID прокси, ключи WireGuard, заголовки `Authorization`, `X-Api-Key` и `Cookie`, приватные ключи TLS, то же внутри конфигов в виде текста (JSON-строки, YAML и `encodedTemplateYaml` шаблонов подписок), тексты ошибок | скрыто | скрыто | видно |
 | VLESS UUID, ссылки `vless://`, `ss://`…, shortUuid и URL подписки | скрыто | скрыто | видно |
 | Команды «ключи подключения» и «сырая подписка» | недоступны | недоступны | доступны |
 | username, email, Telegram ID (в т.ч. допущенных ко входу в панель), описание и метаданные клиента | псевдоним | видно | видно |

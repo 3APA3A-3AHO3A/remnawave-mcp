@@ -4,7 +4,7 @@ Everything the server returns ends up in the chat history, so panel responses ar
 
 | Data | `strict` (default) | `basic` | `off` |
 |---|---|---|---|
-| Reality private keys & shortId(s), UUIDs and `auth` of cascade outbounds in snippets, passwords and UUIDs that host mappers write into the config, SECRET_KEY, passwords (incl. in node proxy URLs), API keys and tokens, proxy logins and passwords (`user`/`pass` in Xray socks/http outbounds, `username`/`password` in mihomo and sing-box), proxy UUIDs, WireGuard keys, `Authorization`, `X-Api-Key` and `Cookie` headers, TLS private keys, the same inside configs kept as text (JSON strings, YAML and `encodedTemplateYaml` of subscription templates), error texts | hidden | hidden | visible |
+| Reality private keys & shortId(s), UUIDs and `auth` of cascade outbounds in snippets, passwords and UUIDs that host mappers write into the config, SECRET_KEY, VLESS Encryption server keys (inbound `decryption`), passwords (incl. in node proxy URLs), API keys and tokens, proxy logins and passwords (`user`/`pass` in Xray socks/http outbounds, `username`/`password` in mihomo and sing-box), proxy UUIDs, WireGuard keys, `Authorization`, `X-Api-Key` and `Cookie` headers, TLS private keys, the same inside configs kept as text (JSON strings, YAML and `encodedTemplateYaml` of subscription templates), error texts | hidden | hidden | visible |
 | VLESS UUID, `vless://`, `ss://`… links, subscription shortUuid & URL | hidden | hidden | visible |
 | "Connection keys" and "raw subscription" tools | unavailable | unavailable | available |
 | username, email, Telegram ID (incl. those allowed to sign in to the panel), client notes and metadata | pseudonym | visible | visible |

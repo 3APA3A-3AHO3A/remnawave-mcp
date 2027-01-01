@@ -156,3 +156,35 @@ test('masking long config text takes linear time', () => {
         assert.ok(Date.now() - t < 1000, `${text.slice(0, 20)}: ${Date.now() - t} ms`);
     }
 });
+
+// VLESS Encryption: the inbound "decryption" string holds the server's private keys; "none" only says it is off.
+const DECRYPTION = 'mlkem768x25519plus.native.600s.SERVER_PRIVATE_iii';
+const inbound = (decryption) => ({ tag: 'vless-in', protocol: 'vless', settings: { clients: [], decryption } });
+
+test('VLESS inbound decryption is hidden in objects and config text, "none" stays readable', () => {
+    for (const mode of modes) {
+        const p = new Privacy(mode);
+        const yaml = (v) => `listeners:\n  - name: in\n    decryption: ${v}\n`;
+        const cases = (v) => ({
+            object: { config: { inbounds: [inbound(v)] } },
+            jsonText: { content: JSON.stringify({ inbounds: [inbound(v)] }, null, 2) },
+            yaml: { templateYaml: yaml(v) },
+            base64: { encodedTemplateYaml: Buffer.from(yaml(v)).toString('base64') },
+            flow: { content: `listeners:\n  - {name: in, decryption: "${v}", port: 443}` },
+        });
+        const shown = (data) => {
+            const out = p.apply(data);
+            return out.encodedTemplateYaml ? Buffer.from(out.encodedTemplateYaml, 'base64').toString('utf8') : JSON.stringify(out);
+        };
+
+        for (const [name, data] of Object.entries(cases(DECRYPTION))) {
+            const out = shown(data);
+            assert.ok(!out.includes('SERVER_PRIVATE_iii') && out.includes('[hidden]'), `${mode} ${name}`);
+        }
+        for (const [name, data] of Object.entries(cases('none'))) {
+            const out = shown(data);
+            assert.ok(out.includes('none') && !out.includes('[hidden]'), `${mode} ${name}`);
+        }
+        assert.ok(!p.text(`bad config: {"decryption": "${DECRYPTION}"}`).includes('SERVER_PRIVATE_iii'), `${mode} error text`);
+    }
+});
