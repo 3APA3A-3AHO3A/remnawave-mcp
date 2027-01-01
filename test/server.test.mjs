@@ -43,6 +43,15 @@ function mockClient(log, panelVersion = '3.4.4') {
                 configProfile: { activeConfigProfileUuid: 'c1', activeInbounds: [{ tag: 'VLESS', port: 443, network: 'raw', security: 'reality', type: 'vless' }] },
                 system: { info: { cpus: 2, memoryTotal: 4 * 1073741824, hostname: 'vps-1', cpuModel: 'X'.repeat(3000), networkInterfaces: ['eth0'] }, stats: { memoryUsed: 1073741824, uptime: 86400, loadAvg: [0.1, 0.2, 0.3] } },
             }];
+            if (path === '/api/hosts/') return [host(), {
+                ...host(), uuid: 'h2', remark: 'plain', isDisabled: true, isHidden: true, tags: [], nodes: [], xhttpExtraParams: null, muxParams: null, vlessRouteId: null,
+                mapper: { xrayJson: [], mihomo: [] }, excludeFromSubscriptionTypes: [], shuffleHost: false, internalSquads: { mode: 'EXCLUDE', squads: [] },
+            }];
+            if (path === '/api/internal-squads/') return { total: 1, internalSquads: [{
+                uuid: 's1', viewPosition: 1, name: 'Default', tags: [], info: { membersCount: 12, inboundsCount: 1 },
+                inbounds: [{ uuid: 'i1', profileUuid: 'c1', tag: 'VLESS', type: 'vless', network: 'raw', security: 'reality', port: 443, rawInbound: {} }],
+                createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+            }] };
             if (path === '/api/system/stats/bandwidth') return { bandwidthLastTwoDays: {} };
             if (path.startsWith('/api/subscriptions')) return {
                 isFound: true, links: [SECRETS.link], ssConfLinks: {}, subscriptionUrl: SECRETS.subUrl,
@@ -58,6 +67,17 @@ function mockClient(log, panelVersion = '3.4.4') {
             if (method === 'DELETE') return null; // the panel answers deletes with an empty body
             return { path };
         },
+    };
+}
+
+function host() {
+    return {
+        uuid: 'h1', viewPosition: 1, remark: 'NL', address: 'nl.example.com', port: 443, sni: 'sni.example.com', host: null, path: '/x',
+        alpn: 'h2', fingerprint: 'chrome', securityLayer: 'DEFAULT', isDisabled: false, isHidden: false, tags: ['EU'],
+        inbound: { configProfileUuid: 'c1', configProfileInboundUuid: 'i1' }, nodes: ['n1'],
+        internalSquads: { mode: 'ALLOW_ONLY', squads: ['s1'] },
+        xhttpExtraParams: { padding: 'X'.repeat(500) }, finalMask: null, mapper: { xrayJson: [{ op: 'unset', to: 'mux' }], mihomo: [] },
+        excludeFromSubscriptionTypes: ['CLASH'], shuffleHost: false, vlessRouteId: 0, muxParams: { enabled: false },
     };
 }
 
@@ -622,4 +642,30 @@ test('strict: user metadata and values restored from pseudonyms are not echoed',
 
     const bad = await call('get_user_by_id', { userId: 5, field: token });
     assert.ok(bad.isError && !bad.text.includes(PII.username) && bad.text.includes(token), bad.text);
+});
+
+test('get_hosts: compact by default, raw with full: true', async () => {
+    const { call } = await connect();
+    const [a, b] = JSON.parse((await call('get_hosts', {})).text);
+    assert.deepEqual(a, {
+        uuid: 'h1', remark: 'NL', tags: ['EU'], address: 'nl.example.com', port: 443, sni: 'sni.example.com', path: '/x',
+        alpn: 'h2', fingerprint: 'chrome', securityLayer: 'DEFAULT', inboundUuid: 'i1', nodes: ['n1'],
+        internalSquads: { mode: 'ALLOW_ONLY', squads: ['s1'] },
+        alsoSet: ['xhttpExtraParams', 'mapper', 'excludeFromSubscriptionTypes', 'vlessRouteId', 'muxParams'],
+    });
+    assert.equal(b.isDisabled, true);
+    assert.equal(b.isHidden, true);
+    for (const k of ['tags', 'nodes', 'internalSquads', 'alsoSet']) assert.ok(!(k in b), k);
+    const raw = JSON.parse((await call('get_hosts', { full: true })).text);
+    assert.equal(raw[0].xhttpExtraParams.padding.length, 500);
+});
+
+test('get_internal_squads: compact by default, raw with full: true', async () => {
+    const { call } = await connect();
+    assert.deepEqual(JSON.parse((await call('get_internal_squads', {})).text), {
+        total: 1,
+        internalSquads: [{ uuid: 's1', name: 'Default', members: 12, inbounds: [{ uuid: 'i1', tag: 'VLESS' }] }],
+    });
+    const raw = JSON.parse((await call('get_internal_squads', { full: true })).text);
+    assert.equal(raw.internalSquads[0].inbounds[0].security, 'reality');
 });

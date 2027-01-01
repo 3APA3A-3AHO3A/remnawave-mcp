@@ -14,7 +14,7 @@ import { decodeEncoded, render } from './format.js';
 import { Cooldown, capPageSize } from './limits.js';
 import { buildPrompts } from './prompts.js';
 import { VersionCheck } from './version.js';
-import { VIEWS } from './views.js';
+import { VIEWS, VIEW_NOTES } from './views.js';
 import { writeHint } from './hints.js';
 import { checkPorts, rejectUnknownArgs, rejectUnknownBodyKeys, validateArgs } from './validate.js';
 
@@ -268,7 +268,7 @@ export function createServer(opts: {
             ...tools.map((t) => ({
                 name: t.name,
                 description:
-                    (VIEWS[t.name] ? `${t.description}\nReturns a compact view; pass full: true for the raw panel response.` : t.description) +
+                    (VIEWS[t.name] ? `${t.description}\nReturns a compact view; pass full: true for the raw panel response. ${VIEW_NOTES[t.name] ?? ''}`.trimEnd() : t.description) +
                     (t.kind === 'write' ? `\n${writeHint(t.name)}` : ''),
                 inputSchema: withPanel(withOutput(
                     VIEWS[t.name]
