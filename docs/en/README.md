@@ -21,7 +21,7 @@ By default the server only reads, and it hides secrets and client personal data 
 - **Ready-made reports in one call:** `panel_overview` (panel summary), `user_report` (everything about a client), `sharing_suspects` (who shares a subscription), plus `find_user`, `geocheck_node`, `node_connections`, `user_connections`.
 - **Several panels in one server.** Connect two or three panels (or more) — the assistant picks the right one by name, and every answer says which panel it came from. See [Several panels](multi-panel.md).
 - **Prompt templates** in clients that support MCP prompts: "Panel summary", "Client review", "Sharing audit", "Node check".
-- **Gentle on nodes and limits:** a repeated GeoCheck of the same node within 30 minutes returns the previous result; responses are compacted (2–3× fewer tokens), the node list and the GeoCheck report are short by default (`full: true` for the raw ones).
+- **Gentle on nodes and limits:** a repeated GeoCheck of the same node within 30 minutes returns the previous result; responses are compacted (2–3× fewer tokens), the node, host and internal squad lists and the GeoCheck report are short by default (`full: true` for the raw ones).
 - **Three ways to install:** build from source (Node.js) or a Docker image per panel version — for any client; for Claude Desktop also a one-click extension with the token kept in the system keychain.
 
 ## Compatibility

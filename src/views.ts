@@ -1,7 +1,8 @@
 /**
  * Short views of big panel responses. The raw node object is ~4 KB (system info, every inbound
  * in full, provider, plugin…) — the compact one keeps what is needed to answer questions about
- * nodes. The tool gets a `full: true` parameter to return the raw response when really needed.
+ * nodes. Host and squad lists repeat the same large settings on every item, so they are shortened too.
+ * Each of these tools gets a `full: true` parameter to return the raw response when really needed.
  */
 
 type Obj = Record<string, unknown>;
@@ -48,10 +49,72 @@ export function compactNode(n: Obj): Obj {
     };
 }
 
+/**
+ * Nothing was configured there: null, false, "", an empty list or object, or only empty lists (an untouched mapper).
+ * 0 and { enabled: false } are settings.
+ */
+const isUnset = (v: unknown): boolean =>
+    v === null || v === undefined || v === false || v === '' ||
+    (typeof v === 'object' && Object.values(v as Obj).every((x) => Array.isArray(x) && !x.length));
+
+const nonEmptyList = (v: unknown) => (Array.isArray(v) && v.length ? v : undefined);
+
+/**
+ * One line of the host list: where it connects and what it is wired to. Every other setting (xhttp extra,
+ * mapper, finalMask…) is only named in `alsoSet` — get_host returns the values. Unknown fields of a newer
+ * panel land there too.
+ */
+export function compactHost(h: Obj): Obj {
+    const squads = h.internalSquads as { mode?: unknown; squads?: unknown[] } | undefined;
+    const shown: Obj = {
+        uuid: h.uuid,
+        remark: h.remark,
+        tags: nonEmptyList(h.tags),
+        address: h.address,
+        port: h.port,
+        sni: h.sni,
+        host: h.host,
+        path: h.path,
+        alpn: h.alpn,
+        fingerprint: h.fingerprint,
+        securityLayer: h.securityLayer,
+        inboundUuid: (h.inbound as Obj | undefined)?.configProfileInboundUuid,
+        nodes: nonEmptyList(h.nodes),
+        // "allow only" with no squads hides the host from everyone, so it is a restriction too
+        internalSquads: squads && (squads.squads?.length || squads.mode === 'ALLOW_ONLY') ? squads : undefined,
+        isDisabled: h.isDisabled || undefined,
+        isHidden: h.isHidden || undefined,
+    };
+    // inbound is shown as inboundUuid; the list is already in viewPosition order
+    const alsoSet = Object.keys(h).filter((k) => !(k in shown) && k !== 'inbound' && k !== 'viewPosition' && !isUnset(h[k]));
+    return { ...shown, alsoSet: nonEmptyList(alsoSet) };
+}
+
+/** Squad for the list: inbound uuids stay, update_internal_squad takes them. */
+export function compactSquad(s: Obj): Obj {
+    return {
+        uuid: s.uuid,
+        name: s.name,
+        tags: nonEmptyList(s.tags),
+        members: (s.info as Obj | undefined)?.membersCount,
+        inbounds: Array.isArray(s.inbounds) ? (s.inbounds as Obj[]).map((i) => ({ uuid: i.uuid, tag: i.tag })) : s.inbounds,
+    };
+}
+
+/** tool name → what its description says about the view, beyond the common `full: true` line */
+export const VIEW_NOTES: Record<string, string> = {
+    get_hosts: 'alsoSet names the other settings of a host: get_host returns their values.',
+};
+
 /** tool name → compact view of its response */
 export const VIEWS: Record<string, (data: unknown) => unknown> = {
     get_nodes: (d) => (Array.isArray(d) ? d.map((n) => compactNode(n as Obj)) : d),
     get_node: (d) => (d && typeof d === 'object' && !Array.isArray(d) ? compactNode(d as Obj) : d),
+    get_hosts: (d) => (Array.isArray(d) ? d.map((h) => compactHost(h as Obj)) : d),
+    get_internal_squads: (d) => {
+        const o = d as Obj | null;
+        return Array.isArray(o?.internalSquads) ? { ...o, internalSquads: (o.internalSquads as Obj[]).map(compactSquad) } : d;
+    },
 };
 
 /**
